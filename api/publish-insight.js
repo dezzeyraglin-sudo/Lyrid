@@ -12,6 +12,8 @@
 // -----------------------------------------------------------------------------
 
 import { createClient } from '@supabase/supabase-js';
+import { isAdminUser } from './_lib/entitlements.js';
+import { discordIdFromAuthUser } from './_lib/auth.js';
 
 const ZAP_HOOK              = process.env.ZAPIER_PUBLISH_HOOK;       // Zapier "Catch Hook" URL (Facebook path)
 const DISCORD_WEBHOOK       = process.env.DISCORD_PUBLISH_WEBHOOK;   // Discord channel webhook URL
@@ -144,14 +146,14 @@ export default async function handler(req, res) {
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'no_token' });
 
-  let supabase = null;
-  if (SUPABASE_URL && SUPABASE_SERVICE_KEY) {
-    supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
-    const { data: userData, error: userErr } = await supabase.auth.getUser(token);
-    if (userErr || !userData?.user) return res.status(401).json({ error: 'bad_token' });
-    if (FOUNDER_USER_ID && userData.user.id !== FOUNDER_USER_ID) {
-      return res.status(403).json({ error: 'not_founder' });
-    }
+  // Fail closed. Before, a missing Supabase config skipped the check and an unset
+  // FOUNDER_USER_ID let ANY signed-in user post to the Lyrid Discord.
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) return res.status(500).json({ error: 'supabase_not_configured' });
+  const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+  const { data: userData, error: userErr } = await supabase.auth.getUser(token);
+  if (userErr || !userData?.user) return res.status(401).json({ error: 'bad_token' });
+  if (!isAdminUser({ id: userData.user.id, email: userData.user.email, discordId: discordIdFromAuthUser(userData.user) })) {
+    return res.status(403).json({ error: 'not_founder' });
   }
 
   // --- 1b. DIGEST mode: one curated multi-play promo post (button / daily cron) ---

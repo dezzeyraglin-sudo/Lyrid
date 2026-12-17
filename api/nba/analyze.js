@@ -5,6 +5,8 @@
 // fetchers injected so it can be unit-tested without network; the default export
 // is the Vercel handler that wires the real clients + env.
 
+import { paywall } from '../_lib/paywall.js';
+import { nbaPlaysFromAnalysis } from '../_lib/digest/serverDigest.js';
 import * as espn from '../_lib/nba/espnClient.js';
 import { fetchPlayerAdvanced, fetchTeamContext } from '../_lib/nba/bbrefClient.js';
 import { fetchNbaProps } from '../_lib/nba/prizepicks.js';
@@ -495,6 +497,11 @@ export async function analyzeSlate(io) {
 
 // Vercel handler
 export default async function handler(req, res) {
+  // Paywall: Member+ get the full board; free visitors get the top picks only.
+  const gate = await paywall(req, res, 'nba.board', {
+    teaser: (b) => ({ picks: nbaPlaysFromAnalysis(b).plays, total: (b.candidates || []).filter((c) => c && c.isBet).length }),
+  });
+  if (gate.done) return;
   try {
     const date = (req.query?.date) || todayISO();
     const season = Number(req.query?.season || process.env.NBA_SEASON || 2026); // bbref rate season (prior until new-season games accrue)
@@ -562,7 +569,8 @@ export default async function handler(req, res) {
     const stack = e && e.stack ? String(e.stack).split('\n').slice(0, 8) : [];
     console.error('[nba/analyze] 500', msg, stack);
     try {
-      res.status(500).json({ error: msg, stack });
+      // Stack traces stay in the server log; only our own cron sees them in the body.
+      res.status(500).json(req.__lyridInternal ? { error: msg, stack } : { error: 'NBA analysis failed. Try again shortly.' });
     } catch (_) {
       // last resort if headers already sent
     }

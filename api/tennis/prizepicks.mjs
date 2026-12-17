@@ -1,3 +1,4 @@
+import { paywall } from '../_lib/paywall.js';
 // api/tennis/prizepicks.mjs — pull live PrizePicks tennis projections so lines auto-populate.
 //
 // Endpoint: https://partner-api.prizepicks.com/projections  (JSON:API format — `data` holds the
@@ -98,6 +99,9 @@ export function linesForMatchup(byName, aName, bName) {
 }
 
 export default async function handler(req, res) {
+  // Paywall: Tennis is a Pro feature (api/_lib/access-config.js).
+  const gate = await paywall(req, res, 'tennis');
+  if (gate.done) return;
   try {
     const byName = await fetchProjections();
     const q = req.query || {};

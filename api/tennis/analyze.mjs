@@ -1,3 +1,4 @@
+import { paywall } from '../_lib/paywall.js';
 // api/tennis/analyze.mjs — serves a match read off the precomputed tennis_serve_index.json.
 // Mirrors api/cs2/analyze: GET /api/tennis/analyze?a=<id|name>&b=<id|name>&surface=Hard&bestOf=3
 //   &acesA=15.5&totalGames=22.5&dfA=2.5&rankA=5&rankB=8&h2h=10-4
@@ -74,6 +75,9 @@ function resolve(index, key) {
 const num = (v) => (v == null || v === '' ? null : Number(v));
 
 export default async function handler(req, res) {
+  // Paywall: Tennis is a Pro feature (api/_lib/access-config.js).
+  const gate = await paywall(req, res, 'tennis');
+  if (gate.done) return;
   try {
     const q = req.query || {};
     const index = loadIndex();

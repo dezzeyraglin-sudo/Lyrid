@@ -81,7 +81,23 @@ import { computeProjRebounds } from "../_lib/basketball/reboundsProjection.js";
 // Auth (May 31, 2026) — auth-aware but no enforcement during pre-monetization.
 // When MONETIZATION_LAUNCHED is set, this resolves real user identity; otherwise
 // returns the canned PRE_MONETIZATION_USER (Pro tier, zero latency).
-import { tryAuth } from "../_lib/auth.js";
+import { paywall } from "../_lib/paywall.js";
+
+// Free preview: the top WNBA plays, trimmed to player / market / side / line.
+export function wnbaTeaser(body) {
+  const list = Array.isArray(body && body.bestPlays) ? body.bestPlays : [];
+  const picks = list.map((a) => {
+    const side = String(a.recommendation || a.side || a.lean || "").toUpperCase();
+    const line = a.line ?? a.propLine ?? a.ppLine ?? "";
+    return {
+      sport: "WNBA",
+      market: a.marketLabel || a.market || a.stat || "Prop",
+      matchup: [a.playerName || a.player || a.name, a.opponent ? "vs " + a.opponent : ""].filter(Boolean).join(" "),
+      lean: (side + " " + line).trim(),
+    };
+  }).filter((p) => p.matchup && p.lean && !/PASS/.test(p.lean));
+  return { picks, total: list.length };
+}
 
 // =============================================================
 // FEATURE FLAGS
@@ -1862,8 +1878,8 @@ export default async function handler(req, res) {
   // this will resolve real users from the Authorization header.
   // No enforcement yet: WNBA is in shadow mode (no real lines/recs to gate).
   // Add checkAndIncrementQuota() here later when WNBA exits shadow mode.
-  const user = await tryAuth(req, res);
-  if (res.headersSent) return;
+  const gate = await paywall(req, res, 'wnba.board', { teaser: wnbaTeaser });
+  if (gate.done) return;
 
   try {
     const body = await readBody(req);

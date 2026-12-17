@@ -1,3 +1,4 @@
+import { paywall } from '../_lib/paywall.js';
 // Vercel serverless proxy — live CS2 prop lines from Underdog + PrizePicks.
 // Deploy to: api/cs2/lines.mjs   (route: GET /api/cs2/lines)
 //
@@ -93,6 +94,9 @@ async function prizepicks(players) {
 let CACHE = null, CACHE_AT = 0;
 
 export default async function handler(req, res) {
+  // Paywall: CS2 is a Pro feature (api/_lib/access-config.js).
+  const gate = await paywall(req, res, 'cs2');
+  if (gate.done) return;
   // 2-min warm cache so a slate of card-opens doesn't spam the feeds
   if (CACHE && Date.now() - CACHE_AT < 120 * 1000) {
     res.setHeader("Cache-Control", "s-maxage=120");

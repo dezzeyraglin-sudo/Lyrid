@@ -51,7 +51,8 @@ function captureRes() {
 async function runHandler(loader, date) {
   const mod = await loader();
   const { res, out } = captureRes();
-  await mod.default({ method: 'GET', query: { date }, headers: {}, body: {} }, res);
+  // __lyridInternal: in-process cron call, skips the paywall (api/_lib/paywall.js).
+  await mod.default({ method: 'GET', query: { date }, headers: {}, body: {}, __lyridInternal: true }, res);
   if (out.status >= 400) throw new Error(`handler ${out.status}: ${JSON.stringify(out.body).slice(0, 200)}`);
   return out.body || {};
 }

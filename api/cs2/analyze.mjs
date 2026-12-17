@@ -1,3 +1,4 @@
+import { paywall } from '../_lib/paywall.js';
 // Vercel serverless function — live click-to-analyze for a CS2 matchup.
 // Deploy to: api/cs2/analyze.mjs   (route: GET /api/cs2/analyze?teamAId=&teamBId=&bestOf=)
 //
@@ -148,6 +149,9 @@ async function loadIndex(origin) {
 }
 
 export default async function handler(req, res) {
+  // Paywall: CS2 is a Pro feature (api/_lib/access-config.js).
+  const gate = await paywall(req, res, 'cs2');
+  if (gate.done) return;
   const q = req.query || {};
   const teamAId = q.teamAId != null ? String(q.teamAId) : null;
   const teamBId = q.teamBId != null ? String(q.teamBId) : null;

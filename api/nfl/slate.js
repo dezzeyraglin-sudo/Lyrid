@@ -23,6 +23,8 @@
 // availability enrichment (those modules just return neutral); any single table
 // empty -> that module is skipped and reported in `missing` / dataCompleteness.
 
+import { paywall } from '../_lib/paywall.js';
+import { nflPlaysFromSlate } from '../_lib/digest/serverDigest.js';
 import {
   parsePrizePicks, normalizeLines, getUnmappedStats, clearUnmappedStats,
   getAltLinesDropped, clearAltLinesDropped,
@@ -63,6 +65,12 @@ function pendingVerdict(line, pick, reason) {
 export default async function handler(req, res) {
   const date = (req.query && req.query.date) || new Date().toISOString().slice(0, 10);
   res.setHeader('Cache-Control', 's-maxage=120, stale-while-revalidate=300');
+  // Paywall (also switches caching to private/no-store so the CDN never hands a
+  // paid board to a free visitor).
+  const gate = await paywall(req, res, 'nfl.board', {
+    teaser: (b) => ({ picks: nflPlaysFromSlate(b).plays, total: Array.isArray(b.picks) ? b.picks.length : null }),
+  });
+  if (gate.done) return;
 
   // 1) PrizePicks NFL projections (best-effort)
   let ppJson = null;
