@@ -88,6 +88,10 @@ mismatch-finder/
 
 Both files are flat JS objects - just edit the numbers and redeploy.
 
+## Backup automatic X post
+
+See [docs/X_BACKUP_AUTOPOST.md](docs/X_BACKUP_AUTOPOST.md) for the optional backup X post and the env vars it needs.
+
 ## License
 
 Private. Do not redistribute.
