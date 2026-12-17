@@ -22,6 +22,7 @@ import { projectSlateTotals } from '../_lib/nba/gameTotals.js';
 import { CONFIGS } from '../_lib/nba/leagueConfig.js';
 import { buildCalibration, gradeTier } from '../_lib/nba/calibration.js';
 import { tagRegime } from '../_lib/nba/regime.js';
+import { withVerdicts, buildVerdictBoard } from '../_lib/nba/propVerdict.js';
 
 function todayISO() { return new Date().toISOString().slice(0, 10); }
 function yyyymmdd(iso) { return iso.replace(/-/g, ''); }
@@ -182,6 +183,10 @@ export function buildPlayerCards(rows) {
       preferredProfile: r.preferredProfile || null,
       weakestStat: r.weakestStat || r.market,
       riskExplanation: r.riskExplanation || '',
+      // plain-language TAKE / LEAN / AVOID verdict (propVerdict.js)
+      verdict: r.verdict || null,
+      verdictSide: r.verdictSide || null,
+      verdictReason: r.verdictReason || null,
       // UI decision labels (FAVORABLE only when lean is over + filters clear)
       decisionTag: labels.decisionTag,
       decisionSub: labels.decisionSub,
@@ -431,8 +436,9 @@ export async function analyzeSlate(io) {
     }
   }
 
-  const candOut = attach(candidates);
-  const slateOut = attach(slatePlayers);
+  const candOut = withVerdicts(attach(candidates));
+  const slateOut = withVerdicts(attach(slatePlayers));
+  const verdictBoard = buildVerdictBoard(slateOut);
   return {
     date,
     count: candidates.length,
@@ -440,6 +446,7 @@ export async function analyzeSlate(io) {
     players: slateOut,
     playerCards: buildPlayerCards(slateOut),
     keyReads,
+    verdictBoard,
     gameTotals: projectSlateTotals(schedule, { bbrefTeams, injuryIdx, rosterIndex, bbrefAdv }, CONFIGS.NBA),
     ranked,
     mergedCount: merged.length,

@@ -17662,10 +17662,13 @@ function renderHistory() {
   if (historyView === 'wnba' || historyView === 'nba') {
     const propStore = historyView === 'nba' ? state.nbaPropHistory : state.wnbaPropHistory;
     const sportLbl = historyView === 'nba' ? 'NBA' : 'WNBA';
-    const all = [];
+    const allRaw = [];
     Object.keys(propStore || {}).forEach(d => {
-      Object.values(propStore[d]).forEach(e => all.push(e));
+      Object.values(propStore[d] || {}).forEach(e => { if (e) allRaw.push(e); });
     });
+    // NBA: record/stats count TAKE (best bets + legacy rows) only; LEAN/AVOID get their own summary.
+    const all = historyView === 'nba' ? allRaw.filter(nbaIsTakeRow) : allRaw;
+    const nbaVerdictSummary = historyView === 'nba' ? renderNbaVerdictSummary(allRaw) : '';
     if (all.length === 0) {
       container.innerHTML = subnavHtml + `<div class="empty"><div class="empty-icon">◌</div><div>No ${sportLbl} predictions tracked yet.<br><br>Predictions are auto-captured when you open the ${sportLbl} tab and load a slate.<br>After games finish, tap ⚡ GRADE ALL (or reopen the app) to score them against actual box scores.</div></div>`;
       return;
@@ -17821,7 +17824,7 @@ function renderHistory() {
         </div>`;
     }).join('');
 
-    container.innerHTML = subnavHtml + statsBar + bestBetsSection + byTier + byMarket + byLineSource + byDefense
+    container.innerHTML = subnavHtml + statsBar + bestBetsSection + nbaVerdictSummary + byTier + byMarket + byLineSource + byDefense
       + `<h3 class="rollup-section-title">ALL GRADED PROPS</h3>`
       + (entryRows || `<div class="empty" style="padding:20px"><div>No graded props yet. Tap ⚡ GRADE ALL after games finish.</div></div>`)
       + `<div class="rollup-footnote">Best bets and all props auto-capture when you load a WNBA slate, and grade against real box scores. Win/loss counts only REAL-line props; inferred-line props track projection error (MAE). Calibration sharpens with volume — aim for 30+ graded per slice before trusting it.</div>`;
@@ -25487,6 +25490,7 @@ async function analyzeNba(date) {
     }
     try { if (window.LyridParlayBridge) window.LyridParlayBridge.pushNba(out.candidates); } catch (_) {}
     logNbaBestBets(out.candidates);
+    try { logNbaVerdicts(out); } catch (vErr) { console.warn('[nba verdicts] log failed', vErr && vErr.message); }
     try {
       console.log('[nba analyze]', {
         playerCards: out.playerCards ? out.playerCards.length : 0,
@@ -25592,12 +25596,19 @@ function logNbaBestBets(candidates) {
     const id = c.id || ['nba', date, c.gameId || '', c.player || '', c.market || '', c.side || c.lean || ''].join(':');
     const prev = state.nbaPropHistory[date][id];
     if (prev && prev.graded) continue;   // never reset a graded pick back to pending
+    // a prop promoted to TAKE drops its ungraded LEAN/AVOID row (one row per prop)
+    Object.keys(state.nbaPropHistory[date]).forEach(function (k) {
+      const e = state.nbaPropHistory[date][k];
+      if (k !== id && e && !e.graded && !e.isBestBet && (e.verdict === 'LEAN' || e.verdict === 'AVOID')
+          && e.player === c.player && e.market === c.market) delete state.nbaPropHistory[date][k];
+    });
     state.nbaPropHistory[date][id] = Object.assign({}, prev, {
       date: date, sport: 'nba', player: c.player, team: c.team, opponent: c.opponent,
       market: c.market, line: c.line, projection: c.projection, edge: c.edge, lean: c.lean || c.side,
       probOver: c.probOver, tier: c.tier, lineSource: c.lineSource, recommendation: c.recommendation,
       playerId: c.playerId != null ? c.playerId : null, gameId: c.gameId || null,
-      isBestBet: true, confidence: c.cashRate, floor: c.floor, ceiling: c.ceiling,
+      isBestBet: true, verdict: 'TAKE', verdictReason: c.verdictReason || null,
+      confidence: c.cashRate, floor: c.floor, ceiling: c.ceiling,
       reason: c.why, lineStatus: (c.flags && c.flags.lineStatus) || 'standard',
       // --- checklist / scheme-risk (new) ---
       schemeScore: c.schemeScore != null ? c.schemeScore : 50,
@@ -25677,7 +25688,14 @@ window.gradeNbaProps = async function(opts = {}) {
         e.actual = actual;
         e.error = e.projection != null ? Number((e.projection - actual).toFixed(2)) : null;
         const push = actual === line;
-        e.result = push ? 'push' : ((lean === 'over') === (actual > line) ? 'win' : 'loss');
+        const sideHit = (lean === 'over') === (actual > line);
+        if (e.verdict === 'AVOID') {
+          // AVOID grades as a fade: 'win' = correct fade (the avoided side missed).
+          e.fadeCorrect = push ? null : !sideHit;
+          e.result = push ? 'push' : (sideHit ? 'loss' : 'win');
+        } else {
+          e.result = push ? 'push' : (sideHit ? 'win' : 'loss');
+        }
         e.graded = true;
         gradedCount++;
       });
@@ -25788,6 +25806,157 @@ function buildNbaMatchupRead(card) {
   };
 }
 
+// ---- NBA TAKE / LEAN / AVOID verdicts (server: api/_lib/nba/propVerdict.js) ----
+// LEAN + AVOID rows are logged next to best bets with a 'verdict' field so their
+// accuracy can be tracked, but they never count toward the NBA record (TAKE only).
+// Storage bounds: at most NBA_VERDICT_CAP.LEAN LEANs and NBA_VERDICT_CAP.AVOID AVOIDs
+// per slate, slim rows, and LEAN/AVOID rows older than NBA_VERDICT_RETENTION_DAYS are pruned.
+var NBA_VERDICT_CAP = { LEAN: 15, AVOID: 15 };
+var NBA_VERDICT_RETENTION_DAYS = 45;
+var NBA_VERDICT_COLORS = {
+  TAKE:  { fill: 'rgba(91,191,122,.16)', text: 'var(--cool,#5bbf7a)', border: 'rgba(91,191,122,.45)' },
+  LEAN:  { fill: 'rgba(214,162,74,.16)', text: '#d6a24a', border: 'rgba(214,162,74,.45)' },
+  AVOID: { fill: 'rgba(224,128,128,.14)', text: 'var(--danger,#e08080)', border: 'rgba(224,128,128,.45)' }
+};
+function nbaVerdictId(date, c, side) {
+  return ['nba', date, c.gameId || '', c.player || '', c.market || '', side || ''].join(':');
+}
+function logNbaVerdicts(out, nowIso) {
+  if (!out || !Array.isArray(out.players)) return { LEAN: 0, AVOID: 0 };
+  state.nbaPropHistory = state.nbaPropHistory || {};
+  var rank = function (r) { return Number(r.edge) || 0; };
+  var picked = { LEAN: [], AVOID: [] };
+  out.players.forEach(function (r) {
+    if (!r || !r.date || (r.verdict !== 'LEAN' && r.verdict !== 'AVOID')) return;
+    picked[r.verdict].push(r);
+  });
+  // AVOID: data-risk fades first (most tempting by edge), then fair lines.
+  var isRisk = function (r) { return /^Line is fair|edge too thin|Edge too thin/.test(r.verdictReason || '') ? 0 : 1; };
+  picked.LEAN.sort(function (a, b) { return rank(b) - rank(a); });
+  picked.AVOID.sort(function (a, b) { return (isRisk(b) - isRisk(a)) || (rank(b) - rank(a)); });
+  var written = { LEAN: 0, AVOID: 0 };
+  ['LEAN', 'AVOID'].forEach(function (v) {
+    picked[v].slice(0, NBA_VERDICT_CAP[v]).forEach(function (c) {
+      var date = c.date;
+      var day = state.nbaPropHistory[date] = state.nbaPropHistory[date] || {};
+      var side = String(c.verdictSide || c.side || '').toLowerCase();
+      if (side !== 'over' && side !== 'under') return;
+      // One row per prop: never shadow a best bet or a graded row for the same player+market.
+      var clash = false;
+      Object.keys(day).forEach(function (k) {
+        var e = day[k];
+        if (!e || e.player !== c.player || e.market !== c.market) return;
+        if (e.isBestBet || e.graded) { clash = true; return; }
+        if (e.verdict && e.verdict !== 'TAKE' && k !== nbaVerdictId(date, c, side)) delete day[k]; // verdict flipped since last analyze
+      });
+      if (clash) return;
+      var id = nbaVerdictId(date, c, side);
+      day[id] = {
+        date: date, sport: 'nba', player: c.player, team: c.team, opponent: c.opponent,
+        market: c.market, line: c.line, projection: c.projection, edge: c.edge,
+        lean: side, verdict: v, verdictReason: c.verdictReason || null,
+        avoidSide: v === 'AVOID' ? side : undefined,
+        playerId: c.playerId != null ? c.playerId : null, gameId: c.gameId || null,
+        isBestBet: false, lineStatus: 'standard', lineSource: 'prizepicks',
+        capturedAt: nowIso || new Date().toISOString(), actual: null, result: null, error: null, graded: false
+      };
+      written[v]++;
+    });
+  });
+  // retention: prune old LEAN/AVOID rows (best bets are never pruned here)
+  var cutoff = new Date(Date.now() - NBA_VERDICT_RETENTION_DAYS * 86400000).toISOString().slice(0, 10);
+  Object.keys(state.nbaPropHistory).forEach(function (d) {
+    if (d >= cutoff) return;
+    var day = state.nbaPropHistory[d] || {};
+    Object.keys(day).forEach(function (k) { var e = day[k]; if (e && (e.verdict === 'LEAN' || e.verdict === 'AVOID') && !e.isBestBet) delete day[k]; });
+    if (!Object.keys(day).length) delete state.nbaPropHistory[d];
+  });
+  try { if (typeof saveState === 'function') saveState(); } catch (_) {}
+  return written;
+}
+// TAKE = best bets (legacy rows carry no verdict). LEAN/AVOID are research only.
+function nbaIsTakeRow(e) { return !!e && (e.isBestBet || !e.verdict || e.verdict === 'TAKE'); }
+function computeNbaVerdictStats(entries) {
+  var res = {};
+  ['LEAN', 'AVOID'].forEach(function (v) {
+    var rows = (entries || []).filter(function (e) { return e && e.verdict === v && !e.isBestBet; });
+    var g = rows.filter(function (e) { return e.graded && (e.result === 'win' || e.result === 'loss'); });
+    var w = g.filter(function (e) { return e.result === 'win'; }).length;
+    res[v] = { n: rows.length, wins: w, losses: g.length - w, total: g.length, rate: g.length ? w / g.length : null,
+      pending: rows.filter(function (e) { return !e.graded; }).length,
+      push: rows.filter(function (e) { return e.result === 'push'; }).length,
+      dnp: rows.filter(function (e) { return e.result === 'dnp'; }).length };
+  });
+  return res;
+}
+function renderNbaVerdictSummary(entries) {
+  var s = computeNbaVerdictStats(entries);
+  if (!s.LEAN.n && !s.AVOID.n) return '';
+  var cell = function (v, label, note) {
+    var x = s[v], col = NBA_VERDICT_COLORS[v];
+    var rate = x.rate == null ? '\u2014' : (x.rate * 100).toFixed(1) + '%';
+    return '<div class="rollup-prop-row"><span class="rollup-prop-name"><span style="color:' + col.text + ';font-weight:700;letter-spacing:.04em">' + v + '</span> \u00B7 ' + label + '</span>'
+      + '<span class="rollup-prop-rate neutral">' + rate + '</span>'
+      + '<span class="rollup-prop-vol">' + x.wins + '-' + x.losses + (x.push ? ' \u00B7 ' + x.push + ' push' : '') + (x.pending ? ' \u00B7 ' + x.pending + ' pending' : '') + ' \u00B7 ' + note + '</span></div>';
+  };
+  return '<h3 class="rollup-section-title">LEAN &amp; AVOID ACCURACY</h3>'
+    + '<div class="rollup-tier-note">Research only \u2014 not part of the record above. LEAN = slight edge below the bet bar (did the side hit?). AVOID = correct fade when the avoided side missed. Capped at ' + NBA_VERDICT_CAP.LEAN + ' LEANs and ' + NBA_VERDICT_CAP.AVOID + ' AVOIDs per slate; kept ' + NBA_VERDICT_RETENTION_DAYS + ' days.</div>'
+    + '<div class="rollup-prop-list">' + cell('LEAN', 'side hit', 'leans') + cell('AVOID', 'correct fade', 'fades') + '</div>';
+}
+function renderNbaVerdictPanel(out, F, q) {
+  var vb = out && out.verdictBoard;
+  if (!vb || !vb.counts) return '';
+  var esc2 = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]; }); };
+  var COMBO = { pts_rebs: 1, pts_asts: 1, rebs_asts: 1, pra: 1 };
+  var keep = function (x) {
+    if (F && F.mkt && F.mkt !== 'all') { if (F.mkt === 'combo' ? !COMBO[x.market] : x.market !== F.mkt) return false; }
+    if (q) { var hay = (String(x.player) + ' ' + String(x.team) + ' ' + String(x.opponent)).toLowerCase(); if (hay.indexOf(q) < 0) return false; }
+    return true;
+  };
+  var take = (vb.take || []).filter(keep), lean = (vb.lean || []).filter(keep), avoid = (vb.avoid || []).filter(keep);
+  var expanded = !!window.__nbaVerdictExpand;
+  var LIM = expanded ? 999 : { TAKE: 12, LEAN: 8, AVOID: 8 };
+  var lim = function (v) { return typeof LIM === 'number' ? LIM : LIM[v]; };
+  var cap = function (s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; };
+  var row = function (x) {
+    var col = NBA_VERDICT_COLORS[x.verdict];
+    var play = x.verdict === 'AVOID'
+      ? 'Avoid ' + cap(x.verdictSide) + ' ' + x.line + ' ' + x.marketLabel
+      : cap(x.verdictSide) + ' ' + x.line + ' ' + x.marketLabel;
+    return '<div class="nba-verdict-row" data-verdict="' + x.verdict + '" style="display:grid;grid-template-columns:64px 1fr;gap:10px;padding:8px 0;border-top:0.5px solid var(--border-hairline);align-items:start">'
+      + '<div><span style="display:inline-block;background:' + col.fill + ';color:' + col.text + ';border:0.5px solid ' + col.border + ';font:700 10px var(--font-sans);letter-spacing:.06em;padding:2px 7px;border-radius:var(--radius-pill)">' + x.verdict + '</span></div>'
+      + '<div><div style="font:600 13px var(--font-sans);color:var(--text-primary)">' + esc2(x.player)
+      + ' <span style="font:500 11px var(--font-sans);color:var(--text-muted)">' + esc2(x.team || '') + ' vs ' + esc2(x.opponent || '') + '</span></div>'
+      + '<div style="font:13px var(--font-mono);color:var(--text-primary);margin-top:2px;font-variant-numeric:tabular-nums">' + esc2(play)
+      + (x.projection != null ? ' <span style="font:12px var(--font-sans);color:var(--text-muted)">\u00B7 proj ' + esc2(x.projection) + '</span>' : '') + '</div>'
+      + '<div style="font:12px var(--font-sans);color:var(--text-secondary);margin-top:2px">' + esc2(x.verdictReason || '') + '</div></div></div>';
+  };
+  var section = function (v, list, title, note) {
+    if (!list.length) return '';
+    var col = NBA_VERDICT_COLORS[v];
+    return '<div style="margin-top:10px"><div style="font:700 11px var(--font-sans);letter-spacing:.08em;color:' + col.text + '">' + title + ' (' + list.length + ')</div>'
+      + (note ? '<div style="font:12px var(--font-sans);color:var(--text-muted);margin:2px 0 2px">' + note + '</div>' : '')
+      + list.slice(0, lim(v)).map(row).join('') + '</div>';
+  };
+  var banner = !take.length
+    ? '<div id="nba-no-take-banner" style="background:rgba(214,162,74,.12);border:0.5px solid rgba(214,162,74,.35);border-radius:var(--radius-md);padding:10px 14px;margin:8px 0 4px;font:13px var(--font-sans);color:var(--text-primary)">'
+      + '<b style="color:#d6a24a">No strong plays today.</b> Here\u2019s what to avoid' + (lean.length ? ', plus a few slight leans' : '') + '.</div>'
+    : '';
+  var more = (take.length > lim('TAKE') || lean.length > lim('LEAN') || avoid.length > lim('AVOID') || expanded)
+    ? '<button class="btn sm" style="margin-top:10px" onclick="window.__nbaVerdictExpand=!window.__nbaVerdictExpand;renderNbaBoard(window.__nbaLastOut)">' + (expanded ? 'Show fewer' : 'Show all verdicts') + '</button>'
+    : '';
+  return '<div id="nba-verdict-panel" style="background:var(--surface-card);border:0.5px solid var(--border-hairline);border-radius:var(--radius-md);padding:14px;margin-bottom:16px">'
+    + '<div style="font:600 15px var(--font-serif);color:var(--text-primary);margin-bottom:2px">Take or avoid</div>'
+    + '<div style="font:12px var(--font-sans);color:var(--text-muted)">Every prop on today\u2019s board gets one call: '
+    + '<b style="color:' + NBA_VERDICT_COLORS.TAKE.text + '">TAKE</b> ' + take.length + ' \u00B7 '
+    + '<b style="color:' + NBA_VERDICT_COLORS.LEAN.text + '">LEAN</b> ' + lean.length + ' \u00B7 '
+    + '<b style="color:' + NBA_VERDICT_COLORS.AVOID.text + '">AVOID</b> ' + avoid.length + '. 21+ | Bet responsibly.</div>'
+    + banner
+    + section('TAKE', take, 'TAKE', 'Our best bets on this slate.')
+    + section('LEAN', lean, 'LEAN', 'Slight edge, below our bet bar \u2014 smaller stakes or skip.')
+    + section('AVOID', avoid, 'AVOID', 'No edge at this line, or the situation is too risky.')
+    + more + '</div>';
+}
 function renderNbaBoard(out) {
   var el = document.getElementById('nba-results'); if (!el) return;
   window.__nbaLastOut = out;
@@ -25826,7 +25995,10 @@ function renderNbaBoard(out) {
         why: p.why,
         schemeScore: p.schemeScore != null ? p.schemeScore : 50,
         schemeFlags: p.schemeFlags || p.flags || {},
-        schemeUnderFactors: p.schemeUnderFactors || 0
+        schemeUnderFactors: p.schemeUnderFactors || 0,
+        verdict: p.verdict || null,
+        verdictSide: p.verdictSide || null,
+        verdictReason: p.verdictReason || null
       };
     }
 
@@ -25944,8 +26116,12 @@ function renderNbaBoard(out) {
   cards = cards.filter(function (c) { return (c.props || []).length > 0; });
 
   // Sort props within player, compute topEdge
+  var V_ORD = { TAKE: 0, LEAN: 1, AVOID: 2 };
   cards.forEach(function (c) {
-    c.props.sort(function (a, b) { return (b.edge || 0) - (a.edge || 0); });
+    c.props.sort(function (a, b) {
+      var va = V_ORD[a.verdict] != null ? V_ORD[a.verdict] : 1, vb2 = V_ORD[b.verdict] != null ? V_ORD[b.verdict] : 1;
+      return (va - vb2) || ((b.edge || 0) - (a.edge || 0));
+    });
     c.topEdge = c.props.length ? (c.props[0].edge || 0) : 0;
     c.bets = c.props.filter(function (p) { return p.isBet; }).length;
   });
@@ -25964,7 +26140,9 @@ function renderNbaBoard(out) {
   // Never let the "all PASS" reason replace the slate count — show both
   var statusCore = cards.length + ' player' + (cards.length === 1 ? '' : 's') + ' on board';
   if (mergedN != null && mergedN > cards.length) statusCore = cards.length + ' of ' + mergedN + ' players on board';
-  if (actionableN === 0 && cards.length > 0) statusCore += ' · 0 actionable (all PASS)';
+  var vCounts = (out && out.verdictBoard && out.verdictBoard.counts) || null;
+  if (vCounts) statusCore += ' · ' + vCounts.TAKE + ' take · ' + vCounts.LEAN + ' lean · ' + vCounts.AVOID + ' avoid';
+  else if (actionableN === 0 && cards.length > 0) statusCore += ' · 0 actionable (all PASS)';
   else if (actionableN > 0) statusCore += ' · ' + actionableN + ' actionable';
   if (filterNote) statusCore += filterNote;
   if (out && out.error) statusCore = 'API error' + (out.status ? ' ' + out.status : '') + (out.error ? ': ' + String(out.error).slice(0, 80) : '');
@@ -25972,7 +26150,7 @@ function renderNbaBoard(out) {
 
   // Banners
   var thinBanner = '';
-  if (actionableN === 0 && cards.length > 0) {
+  if (actionableN === 0 && cards.length > 0 && !vCounts) {
     thinBanner += '<div style="background:rgba(27,58,91,.08);border:0.5px solid var(--border-hairline);border-radius:var(--radius-md);padding:10px 14px;margin-bottom:14px;font:13px var(--font-sans);color:var(--text-primary)">'
       + '<b>Research mode</b> — ' + (mergedN != null ? mergedN : cards.length) + ' player'
       + ((mergedN != null ? mergedN : cards.length) === 1 ? '' : 's') + ' evaluated, none cleared the LEAN edge threshold yet. '
@@ -26087,6 +26265,11 @@ function renderNbaBoard(out) {
       var badge = p.isBet
         ? '<span style="background:' + col[0] + ';color:' + col[1] + ';font:500 10px var(--font-sans);letter-spacing:.04em;padding:1px 6px;border-radius:var(--radius-pill)">' + p.tier + '</span>'
         : '<span style="color:var(--text-muted);font:11px var(--font-sans)">' + (p.side === 'under' ? 'U' : 'O') + '</span>';
+      if (p.verdict && NBA_VERDICT_COLORS[p.verdict]) {
+        var vc = NBA_VERDICT_COLORS[p.verdict];
+        badge = '<span title="' + String(p.verdictReason || '').replace(/"/g, '&quot;') + '" style="background:' + vc.fill + ';color:' + vc.text + ';border:0.5px solid ' + vc.border + ';font:700 10px var(--font-sans);letter-spacing:.05em;padding:1px 6px;border-radius:var(--radius-pill)">'
+          + p.verdict + (p.verdict === 'AVOID' && p.verdictSide ? ' ' + (p.verdictSide === 'under' ? 'U' : 'O') : '') + '</span>';
+      }
       var sc = (p.schemeScore != null) ? p.schemeScore : 50;
       var sf = p.schemeFlags || {};
       var riskBits = [];
@@ -26104,7 +26287,8 @@ function renderNbaBoard(out) {
         + ' <span style="color:var(--text-muted);font-size:12px">\u00B7 proj <b style="font-family:var(--font-mono);color:var(--text-primary)">' + (p.projection != null ? p.projection : '\u2014') + '</b> ' + range + '</span></div>'
         + '<div style="font:12px var(--font-mono);color:var(--text-muted)">' + Math.round((p.prob || 0) * 100) + '%</div>'
         + '<div>' + badge + '</div></div>';
-      return '<div style="padding:8px 0;border-top:0.5px solid var(--border-hairline)">' + row + gauge(p) + checklist + '</div>';
+      var vReason = (p.verdict && p.verdictReason) ? '<div style="margin-top:3px;font:12px var(--font-sans);color:' + (NBA_VERDICT_COLORS[p.verdict] || {}).text + '">' + String(p.verdictReason).replace(/</g, '&lt;') + '</div>' : '';
+      return '<div style="padding:8px 0;border-top:0.5px solid var(--border-hairline)">' + row + gauge(p) + vReason + checklist + '</div>';
     }).join('');
 
     // Matchup read strip
@@ -26181,6 +26365,8 @@ function renderNbaBoard(out) {
     }
     keyReadsHtml += '</div>';
   }
+
+  keyReadsHtml = renderNbaVerdictPanel(out, F, q) + keyReadsHtml;
 
   // --- View modes ---
   if (F.view === 'edge' || F.view === 'bets') {

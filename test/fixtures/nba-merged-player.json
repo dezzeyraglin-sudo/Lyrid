@@ -1,0 +1,41 @@
+{
+ "name": "Cooper Flagg",
+ "id": "5041939",
+ "shotProfile": {
+  "games": 15,
+  "minutes": {
+   "mean": 35.53333333333333,
+   "std": 4.883532419149983,
+   "cv": 0.13743524631754175
+  },
+  "twoPaPerMin": 0.3810382758259445,
+  "threePaPerMin": 0.1420786468700298,
+  "ftaPerMin": 0.2714259864191769,
+  "rebPerMin": 0.18688298206683746,
+  "astPerMin": 0.2431138751059514,
+  "twoPct": 0.545,
+  "threePct": 0.31645569620253167,
+  "ftPct": 0.8721804511278195,
+  "fgaRecent": 20.6,
+  "fgaRecentPerMin": 0.5228426395939086,
+  "recentWeight": 0.55,
+  "insufficient": false
+ },
+ "projMinutes": 40.7,
+ "minutesCV": 0.11,
+ "flags": {
+  "teamChange": false,
+  "historicalTeam": "DAL",
+  "roleUncertain": false
+ },
+ "form": {
+  "gamesUsed": 5,
+  "ptsL5": 32.2,
+  "minL5": 39.4,
+  "ftaL5": 11.4
+ },
+ "line": {
+  "market": "pra",
+  "line": 45.5
+ }
+}

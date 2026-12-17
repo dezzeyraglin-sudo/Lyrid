@@ -29,30 +29,44 @@ export function decide(mp, market, line, ctx = {}) {
   const effLine = line + (bc.bias || 0);
 
   // 2) base engine
+  // The engines read the line from `input.line` and take the league key as their
+  // last positional argument. The merged player carries only the FIRST PrizePicks
+  // line it was resolved from (usually PRA), so pass a per-market input with the
+  // line being decided — otherwise every market is priced against the wrong line.
+  const engineInput = { ...mp, line: effLine };
   let res;
   if (market === 'points') {
-    res = analyzePoints(mp, effLine, { ...ctx, league, cfg });
+    res = analyzePoints(engineInput, league);
   } else if (COMBO_SET.has(market)) {
-    res = analyzeCombo(mp, market, effLine, { ...ctx, league, cfg });
+    res = analyzeCombo(engineInput, market, league);
   } else {
-    res = analyzeCounting(mp, market, effLine, { ...ctx, league, cfg });
+    res = analyzeCounting(engineInput, market, league);
   }
 
   if (!res || !res.ok) {
     return { ok: false, reason: res?.reason || res?.error || 'engine failed', market, line };
   }
 
+  // Engines return their pick under `recommendation` ({ lean, side, prob }); reading
+  // top-level side/prob/lean (always undefined) forced every prop to side=under,
+  // prob=0.5, lean=pass — i.e. zero bets on every slate.
+  const engRec = res.recommendation || {};
+  const engSide = engRec.side || res.side
+    || ((res.pOver ?? res.prob ?? 0.5) >= 0.5 ? 'over' : 'under');
   let rec = {
-    side: res.side || (res.prob >= 0.5 ? 'over' : 'under'),
-    prob: res.prob ?? 0.5,
+    side: engSide,
+    prob: engRec.prob ?? res.prob ?? 0.5,
     edge: res.edge ?? 0,
-    lean: res.lean || 'pass',
+    lean: engRec.lean || res.lean || 'pass',
     formNote: null,
     formKill: false,
   };
 
-  // 3) form floor
-  const floor = formFloor(mp, market, line, rec, res);
+  // 3) form floor — formFloor(rec, market, { recentAvg, projMean, line, hasMinutesReason })
+  const mFlags = (mp.minutes && mp.minutes.flags) || {};
+  const hasMinutesReason = !!(mFlags.reducedMinutes || (mFlags.designation && mFlags.designation !== 'available') || mFlags.b2b);
+  const recentAvg = market === 'points' ? (mp.form?.ptsL5 ?? null) : null;
+  const floor = formFloor(rec, market, { recentAvg, projMean: res.distribution?.mean ?? null, line, hasMinutesReason });
   if (floor) {
     rec = { ...rec, ...floor };
   }
@@ -64,6 +78,9 @@ export function decide(mp, market, line, ctx = {}) {
     : (Array.isArray(rawShares?.[market]) ? rawShares[market] : []);
   const cadenceClass = classifyCadence(secondHalfShares);
   const cadenceNote = applyCadence(rec, market, cadenceClass, ctx.gameScript || mp.gameScript);
+  if (cadenceNote && cadenceNote.cadenceNote) {
+    rec = { ...rec, side: cadenceNote.side, edge: cadenceNote.edge, prob: cadenceNote.prob };
+  }
 
   // role-change guard
   let roleGuarded = false;
