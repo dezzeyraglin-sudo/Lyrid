@@ -91,7 +91,7 @@ export function buildPlayerCardInfo(m, gameLog, game, mm, opts = {}) {
 
   const vsOpp = game?.opponent ? seasonRows.filter((g) => g.opponent === game.opponent) : [];
 
-  return {
+  const info = {
     position: m?.pos || null,
     isHome: game ? !!game.isHome : null,
     spread: game && game.spread != null ? game.spread : null,
@@ -148,6 +148,8 @@ export function buildPlayerCardInfo(m, gameLog, game, mm, opts = {}) {
       fg3m: g.fg3m ?? null,
     })),
   };
+  info.minutesRisk = assessMinutesRiskDisplay(prior, info, m, mm);
+  return info;
 }
 
 // Hit counts of a market's past results against today's line, for the card.
@@ -178,3 +180,88 @@ export function hitRatesForLine(log, market, line) {
 }
 
 export default { buildPlayerCardInfo, hitRatesForLine };
+
+// ---------------------------------------------------------------------------
+// Display-only "minutes risk" read for the player card.
+//
+// The engine's schemeFlags.minutesRisk is a scoring input and fires for almost
+// any caution (every back-to-back, any projected minutes under 28 even for a
+// bench player whose normal role is 20, any offseason team change). That made
+// "min risk" show on most cards. This read is ONLY used for what the card and
+// the verdict reason display; it never feeds isBet / tier / schemeScore.
+//
+// Flag only when there is a concrete minutes threat:
+//   1. injury designation that can limit or scratch him (out / doubtful /
+//      questionable / day-to-day / game-time decision)
+//   2. projected minutes cut below 75% of his own baseline (minutes model's
+//      reducedMinutes zone)
+//   3. swingy minutes: last-10 minutes CV >= 0.30 (today's slate: median 0.17,
+//      75th pct 0.22, ~top 15% are >= 0.30)
+//   4. falling minutes: last-3 average down >= 25% vs the prior 7 games
+//   5. returning from an absence of 10+ days with fewer than 3 games back
+//   6. blowout spread (|spread| >= 12, the minutes model's blowout line) for a
+//      rotation player who could be pulled early
+// Back-to-back alone, a bench role, or a team change alone are not flagged.
+export const MINUTES_RISK_DISPLAY = {
+  swingCv: 0.30,
+  fallingDrop: 0.25,
+  returnGapDays: 10,
+  returnGamesBack: 3,
+  blowoutSpread: 12,
+  blowoutMinMinutes: 18,
+  cutRatio: 0.75,
+};
+
+const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
+
+export function assessMinutesRiskDisplay(prior, info, m, mm) {
+  const C = MINUTES_RISK_DISPLAY;
+  const reasons = [];
+  const status = String((info?.injury && info.injury.status) || m?.injuryStatus || '').toLowerCase();
+  const isOut = /\bout\b/.test(status);
+  if (isOut || /doubt|question|day-to-day|day to day|gtd|game time/.test(status)) {
+    reasons.push(isOut ? 'listed out' : 'injury status ' + status);
+  }
+
+  const proj = mm && mm.ok ? mm.projMinutes : null;
+  const base = mm && mm.ok ? mm.baseMean : null;
+  if (!isOut && ((mm?.flags?.reducedMinutes) || (proj != null && base > 0 && proj < C.cutRatio * base))) {
+    reasons.push('projected minutes well below normal');
+  }
+
+  const mins = (prior || []).slice(0, 10).map((g) => g.min).filter((x) => x > 0);
+  let cv = null, drop = null;
+  if (mins.length >= 5) {
+    const mu = mean(mins);
+    cv = mu > 0 ? Math.sqrt(mean(mins.map((x) => (x - mu) ** 2))) / mu : null;
+    if (cv != null && cv >= C.swingCv) reasons.push('minutes swing game to game');
+    const l3 = mean(mins.slice(0, 3)), prev = mean(mins.slice(3));
+    if (prev > 0) {
+      drop = (l3 - prev) / prev;
+      if (drop <= -C.fallingDrop) reasons.push('minutes falling lately');
+    }
+  }
+
+  // return from absence: a 10+ day gap between games, counting games played since
+  const dates = (prior || []).map((g) => Date.parse(g.date)).filter((t) => !Number.isNaN(t));
+  let returning = false;
+  const rest = info?.restDays;
+  if (rest != null && rest >= C.returnGapDays) returning = true;
+  for (let i = 0; i < Math.min(dates.length - 1, C.returnGamesBack - 1); i++) {
+    if ((dates[i] - dates[i + 1]) / DAY >= C.returnGapDays) returning = true;
+  }
+  if (returning && !isOut) reasons.push('just back from an absence');
+
+  const spread = info?.spread;
+  const roleMin = base ?? mean(mins);
+  if (spread != null && Math.abs(spread) >= C.blowoutSpread && roleMin != null && roleMin >= C.blowoutMinMinutes) {
+    reasons.push('blowout spread, starters can sit late');
+  }
+
+  return {
+    flag: reasons.length > 0,
+    reasons,
+    cv: cv == null ? null : +cv.toFixed(3),
+    drop: drop == null ? null : +drop.toFixed(3),
+  };
+}

@@ -25770,18 +25770,20 @@ function buildNbaMatchupRead(card) {
     if (typeof p.why === 'string' && p.why) whyBits = p.why.split(/\s*·\s*/);
     else if (Array.isArray(p.why)) whyBits = p.why;
 
-    if (gap < -0.3 || (p.side === 'under' && (p.edge || 0) > 0.03) || sf.forcedPass || sf.purePointsRisk || sf.schemeHostile || sf.minutesRisk) {
+    var mrCard = (card.cardInfo && card.cardInfo.minutesRisk) ? !!card.cardInfo.minutesRisk.flag : !!sf.minutesRisk;
+    if (gap < -0.3 || (p.side === 'under' && (p.edge || 0) > 0.03) || sf.forcedPass || sf.purePointsRisk || sf.schemeHostile || mrCard) {
       var reasons = [];
       if (gap < -0.3) reasons.push('proj ' + p.projection + ' vs line ' + p.line + ' (short by ' + Math.abs(gap).toFixed(1) + ')');
-      if (sf.minutesRisk) reasons.push('minutes risk');
+      if (mrCard) reasons.push('minutes risk');
       if (sf.schemeHostile) reasons.push('hostile scheme');
       if (sf.purePointsRisk) reasons.push('pure points variance');
       if (sf.forcedPass) reasons.push('checklist forced pass');
       if (sf.compoundingUnder) reasons.push('compounding under factors');
       whyBits.forEach(function (w) {
+        if (!mrCard && /minutes|back-to-back/i.test(w)) return; // engine minutes cautions that aren't a real minutes risk
         if (/tough|hostile|rim|pressure|fade|regression|minutes|role|blowout/i.test(w) && reasons.indexOf(w) < 0) reasons.push(w);
       });
-      var score = Math.abs(Math.min(gap, 0)) + (sf.forcedPass ? 0.5 : 0) + (sf.minutesRisk ? 0.3 : 0) + (p.edge || 0);
+      var score = Math.abs(Math.min(gap, 0)) + (sf.forcedPass ? 0.5 : 0) + (mrCard ? 0.3 : 0) + (p.edge || 0);
       var item = { market: p.marketLabel || p.market, side: 'under', gap: gap, score: score, reasons: reasons.slice(0, 4) };
       if (!bestShort || item.score > bestShort.score) bestShort = item;
       short.push((p.marketLabel || p.market) + ': ' + (reasons[0] || 'projects under line'));
@@ -26518,7 +26520,9 @@ function renderNbaBoard(out) {
       if (sf.forcedPass) riskBits.push('FORCED PASS');
       if (sf.purePointsRisk) riskBits.push('pure pts risk');
       if (sf.schemeHostile) riskBits.push('hostile scheme');
-      if (sf.minutesRisk) riskBits.push('min risk');
+      // display-only minutes risk (cardInfo.minutesRisk); the engine flag fires on most players
+      var mrDisp = (c.cardInfo && c.cardInfo.minutesRisk) ? !!c.cardInfo.minutesRisk.flag : !!sf.minutesRisk;
+      if (mrDisp) riskBits.push('min risk');
       if (sf.compoundingUnder) riskBits.push('under stack');
       var riskColor = sc >= 60 ? 'var(--cool,#5bbf7a)' : sc >= 40 ? 'var(--warn,#d6a24a)' : 'var(--danger,#e08080)';
       var checklist = '<div style="margin-top:4px;font:11px var(--font-sans);color:' + riskColor + '">'
