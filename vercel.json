@@ -30,6 +30,14 @@
       "schedule": "0 18 * * *"
     },
     {
+      "path": "/api/cron/x-backup-post",
+      "schedule": "30 17 * * *"
+    },
+    {
+      "path": "/api/cron/x-backup-post",
+      "schedule": "30 18 * * *"
+    },
+    {
       "path": "/api/cron/grade-parlays",
       "schedule": "0 9 * * *"
     },
