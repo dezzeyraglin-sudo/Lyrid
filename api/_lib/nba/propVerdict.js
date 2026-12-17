@@ -32,7 +32,12 @@ export function riskOf(r) {
     out: designation === 'out' || /\bout\b/.test(String(r.injuryFlag || '').toLowerCase()),
     designation,
     injuryUncertain: !!designation && designation !== 'out' && designation !== 'available' && designation !== 'probable',
-    minutes: !!(f.minutesRisk || f.foulTrouble || /minutes cut|minutes floor low|starter-pull|garbage-time/.test(why)),
+    // Display read: prefer the card's display-only minutes-risk assessment
+    // (cardInfo.minutesRisk) over the engine's broad schemeFlags.minutesRisk,
+    // which fires on every back-to-back / bench role / team change.
+    minutes: (r.cardInfo && r.cardInfo.minutesRisk && typeof r.cardInfo.minutesRisk.flag === 'boolean')
+      ? r.cardInfo.minutesRisk.flag
+      : !!(f.minutesRisk || f.foulTrouble || /minutes cut|minutes floor low|starter-pull|garbage-time/.test(why)),
     b2b: /back-to-back/.test(why),
     role: !!(f.returnRisk || /role uncertain|return/.test(why)),
     forcedPass: !!f.forcedPass,
@@ -54,7 +59,8 @@ function contextPhrase(r, side) {
   if (side === 'over' && /soft matchup/.test(why)) return 'Soft matchup';
   if (side === 'under' && /tough matchup|rim-protecting|ball-pressure/.test(why)) return 'Tough matchup';
   if (side === 'under' && /back-to-back/.test(why)) return 'Back-to-back';
-  if (side === 'under' && /minutes cut|minutes floor low/.test(why)) return 'Minutes may be limited';
+  if (side === 'under' && /minutes cut|minutes floor low/.test(why)
+      && !(r.cardInfo && r.cardInfo.minutesRisk && r.cardInfo.minutesRisk.flag === false)) return 'Minutes may be limited';
   return null;
 }
 
