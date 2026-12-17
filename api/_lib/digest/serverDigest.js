@@ -1,0 +1,162 @@
+// api/_lib/digest/serverDigest.js
+// -----------------------------------------------------------------------------
+// Server-side "Today's Top Signals" builder for the noon Discord digest.
+//
+// Used by api/cron/post-digest.js when nobody opened the app today (no
+// digest_cache row). It does NOT invent a model: it runs the same server
+// endpoints the boards call (api/nba/analyze.js, api/nfl/slate.js) in-process
+// and keeps only the picks those engines themselves mark as bets.
+//
+//   NBA  -> candidates[] where isBet === true (LEAN+ and not demoted by the
+//           calibration / base-rate guardrail). Ranked STRONG before LEAN,
+//           then by edge. NBA leads the digest.
+//   NFL  -> picks[] where featured.ok === true (the board's single "Proven Edge"
+//           rule). NFL tier_candidate tiers are NOT used: graded NFL tiers ran
+//           ~33% and the board itself says only the featured rule is validated.
+//   MLB / WNBA are out of season in winter and are not generated here.
+//
+// Output plays use the digest shape the embed already renders:
+//   { sport, market, matchup, lean, tier, confidence, sample_n }
+// -----------------------------------------------------------------------------
+
+const MAX_PLAYS = 8;
+const BANNED = /\b(guarantee[sd]?|locks?)\b/i;
+
+const NBA_MARKET_LABEL = {
+  points: 'Points', rebounds: 'Rebounds', assists: 'Assists', pra: 'Pts+Reb+Ast',
+  pts_rebs: 'Pts+Reb', pts_asts: 'Pts+Ast', rebs_asts: 'Reb+Ast', threes: '3-Pointers',
+};
+const NBA_TIER_RANK = { STRONG: 0, LEAN: 1 };
+
+export function chicagoDate(d = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(d);
+}
+
+// Minimal Vercel-style res double so endpoint handlers can run in-process.
+function captureRes() {
+  const out = { status: 200, body: null };
+  const res = {
+    status(code) { out.status = code; return res; },
+    json(body) { out.body = body; return res; },
+    send(body) { out.body = body; return res; },
+    setHeader() { return res; },
+    getHeader() { return undefined; },
+    end() { return res; },
+  };
+  return { res, out };
+}
+
+async function runHandler(loader, date) {
+  const mod = await loader();
+  const { res, out } = captureRes();
+  await mod.default({ method: 'GET', query: { date }, headers: {}, body: {} }, res);
+  if (out.status >= 400) throw new Error(`handler ${out.status}: ${JSON.stringify(out.body).slice(0, 200)}`);
+  return out.body || {};
+}
+
+function pct(v) {
+  if (v == null || v === '') return '';
+  const n = Number(v);
+  if (!isFinite(n)) return '';
+  return Math.round(n <= 1 ? n * 100 : n);
+}
+
+function clean(plays) {
+  return plays.filter(p => p.matchup && p.lean &&
+    !BANNED.test([p.lean, p.matchup, p.tier, p.market].filter(Boolean).join(' ')));
+}
+
+export function nbaPlaysFromAnalysis(out) {
+  const cands = Array.isArray(out?.candidates) ? out.candidates : [];
+  const bets = cands.filter(c => c && c.isBet === true && c.player && c.line != null &&
+    String(c.lean || c.side || '').toLowerCase() !== 'pass');
+  bets.sort((a, b) => {
+    const ta = NBA_TIER_RANK[String(a.engineTier || a.tier || '').toUpperCase()] ?? 5;
+    const tb = NBA_TIER_RANK[String(b.engineTier || b.tier || '').toUpperCase()] ?? 5;
+    if (ta !== tb) return ta - tb;
+    return (Number(b.edge) || 0) - (Number(a.edge) || 0);
+  });
+  const plays = bets.map(c => {
+    const side = String(c.lean && c.lean !== 'pass' ? c.lean : c.side || '').toUpperCase();
+    const tier = String(c.engineTier || c.tier || '').toUpperCase();
+    const cal = c.calibration || {};
+    const live = cal.liveRate != null && cal.n ? pct(cal.liveRate) : '';
+    return {
+      sport: 'NBA',
+      market: NBA_MARKET_LABEL[String(c.market || '').toLowerCase()] || c.market || 'Prop',
+      matchup: [c.player, c.opponent ? `vs ${c.opponent}` : (c.team ? `(${c.team})` : '')].filter(Boolean).join(' '),
+      lean: `${side} ${c.line}`.trim(),
+      tier: tier === 'PASS' ? '' : tier,
+      confidence: live,
+      sample_n: live ? cal.n : '',
+    };
+  });
+  return { plays: clean(plays), considered: cands.length, reason: out?.reason || null };
+}
+
+export function nflPlaysFromSlate(out) {
+  const picks = Array.isArray(out?.picks) ? out.picks : [];
+  const featured = picks.filter(p => p && p.featured && p.featured.ok === true && p.player);
+  const plays = featured.map(p => {
+    const v = p.verdict || {};
+    const fs = String(p.featured.side || '').toLowerCase();
+    const side = fs === 'under' ? 'UNDER' : fs === 'over' ? 'OVER'
+      : (String(v.pick || '').toLowerCase() === 'lower' ? 'UNDER' : 'OVER');
+    return {
+      sport: 'NFL',
+      market: p.propLabel || 'Prop',
+      matchup: [p.player, p.opponent ? `vs ${p.opponent}` : ''].filter(Boolean).join(' '),
+      lean: `${side} ${v.line ?? ''}`.trim(),
+      tier: 'PROVEN EDGE',
+      confidence: '',
+      sample_n: '',
+    };
+  });
+  return { plays: clean(plays), considered: picks.length, source: out?.source || null };
+}
+
+/**
+ * Build today's digest server-side.
+ * @param {object} [opts]
+ * @param {string} [opts.date] Chicago date YYYY-MM-DD
+ * @param {object} [opts.loaders] override endpoint loaders (tests)
+ */
+export async function buildServerDigest(opts = {}) {
+  const date = opts.date || chicagoDate();
+  // Static specifiers so Vercel's bundler traces these endpoints into the cron function.
+  const loaders = {
+    nba: () => import('../../nba/analyze.js'),
+    nfl: () => import('../../nfl/slate.js'),
+    ...(opts.loaders || {}),
+  };
+  const sports = {};
+  const [nba, nfl] = await Promise.allSettled([
+    runHandler(loaders.nba, date).then(nbaPlaysFromAnalysis),
+    runHandler(loaders.nfl, date).then(nflPlaysFromSlate),
+  ]);
+
+  let plays = [];
+  if (nba.status === 'fulfilled') {
+    sports.nba = { plays: nba.value.plays.length, candidates: nba.value.considered, reason: nba.value.reason };
+    plays.push(...nba.value.plays);
+  } else {
+    sports.nba = { error: String(nba.reason?.message || nba.reason) };
+  }
+  if (nfl.status === 'fulfilled') {
+    sports.nfl = { plays: nfl.value.plays.length, picks: nfl.value.considered, source: nfl.value.source };
+    plays.push(...nfl.value.plays); // NBA leads, NFL proven-edge plays follow
+  } else {
+    sports.nfl = { error: String(nfl.reason?.message || nfl.reason) };
+  }
+
+  const seen = new Set();
+  plays = plays.filter(p => {
+    const k = `${p.sport}|${p.matchup}|${p.market}|${p.lean}`.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k); return true;
+  }).slice(0, MAX_PLAYS);
+
+  return { date, plays, sports };
+}
