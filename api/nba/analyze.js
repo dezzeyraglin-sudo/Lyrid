@@ -23,6 +23,7 @@ import { CONFIGS } from '../_lib/nba/leagueConfig.js';
 import { buildCalibration, gradeTier } from '../_lib/nba/calibration.js';
 import { tagRegime } from '../_lib/nba/regime.js';
 import { withVerdicts, buildVerdictBoard } from '../_lib/nba/propVerdict.js';
+import { buildPlayerCardInfo, hitRatesForLine } from '../_lib/nba/playerCardInfo.js';
 
 function todayISO() { return new Date().toISOString().slice(0, 10); }
 function yyyymmdd(iso) { return iso.replace(/-/g, ''); }
@@ -32,8 +33,8 @@ function gamesByTeam(schedule) {
   const idx = {};
   for (const g of schedule || []) {
     const homeSpread = g.favAbbr === g.home.abbr ? g.spread : (g.favAbbr === g.away.abbr ? -g.spread : null);
-    idx[g.home.abbr] = { opponent: g.away.abbr, gameId: g.eventId, date: g.date, isHome: true, spread: homeSpread };
-    idx[g.away.abbr] = { opponent: g.home.abbr, gameId: g.eventId, date: g.date, isHome: false, spread: homeSpread == null ? null : -homeSpread };
+    idx[g.home.abbr] = { opponent: g.away.abbr, gameId: g.eventId, date: g.date, isHome: true, spread: homeSpread, total: g.total ?? null };
+    idx[g.away.abbr] = { opponent: g.home.abbr, gameId: g.eventId, date: g.date, isHome: false, spread: homeSpread == null ? null : -homeSpread, total: g.total ?? null };
   }
   return idx;
 }
@@ -49,6 +50,19 @@ function teammatesOutFor(teamAbbr, rosterIndex, injuryIdx) {
     if (inj && inj.available === false) n++;
   }
   return n;
+}
+
+// Names of a team's OUT teammates (display only, for the player card).
+function teammatesOutNames(teamAbbr, rosterIndex, injuryIdx, selfId) {
+  if (!rosterIndex?.byId) return [];
+  const out = [];
+  for (const id of Object.keys(rosterIndex.byId)) {
+    const p = rosterIndex.byId[id];
+    if (p.team !== teamAbbr || String(id) === String(selfId)) continue;
+    const inj = injuryIdx?.[id];
+    if (inj && inj.available === false) out.push({ name: p.name || inj.name || null, status: inj.status || 'Out' });
+  }
+  return out.filter((x) => x.name);
 }
 
 // Build the shot-zone cache from a set of ESPN game summaries. Run this in a cron
@@ -155,6 +169,7 @@ export function buildPlayerCards(rows) {
       playerId: r.playerId, player: r.player, team: r.team, opponent: r.opponent,
       gameId: r.gameId, date: r.date, archetype: r.archetype || null, recentForm: r.recentForm || null,
       matchup: r.matchup || null, oppAdj: r.oppAdj || null, regime: r.regime || null,
+      cardInfo: r.cardInfo || null,
       props: [],
     };
 
@@ -193,6 +208,11 @@ export function buildPlayerCards(rows) {
       matchupTag: labels.matchupTag,
       projEdge: labels.projEdge,
     });
+    // past results vs today's line (from the card's recent game log)
+    if (byKey[key].cardInfo && byKey[key].cardInfo.log) {
+      const hr = hitRatesForLine(byKey[key].cardInfo.log, r.market, r.line);
+      if (hr) byKey[key].props[byKey[key].props.length - 1].hitRates = hr;
+    }
   }
   const cards = Object.values(byKey);
   for (const c of cards) {
@@ -299,6 +319,16 @@ export async function analyzeSlate(io) {
     // --- recent-form panel (L5/L10 effectiveness from the game log) -> player card ---
     m.recentForm = recentForm(gameLog);
 
+    // --- display-only card stats (game log, splits, rest, injury, game context) ---
+    try {
+      m.cardInfo = buildPlayerCardInfo(m, gameLog, game, mm.ok ? mm : null, {
+        injury: (roster?.id && injuryIdx?.[roster.id]) || null,
+        teammatesOut: teammatesOutNames(teamEspn, rosterIndex, injuryIdx, roster?.id),
+        drivers: m.drivers || null,
+        scheduleTotal: game.total ?? null,
+      });
+    } catch (_) { m.cardInfo = null; }
+
     // --- shot-type archetype (bbref rates, sharpened by shot-zone if cached) -> player card ---
     const szEntry = (shotZoneIndex && roster?.id) ? shotZoneIndex.byPlayer?.[String(roster.id)] || null : null;
     const szProfile = szEntry
@@ -343,7 +373,7 @@ export async function analyzeSlate(io) {
   // attach archetype + shot-zone read onto the output rows by player id (so the card
   // has them even though toCandidates doesn't know about them)
   const metaById = {};
-  for (const m of merged) if (m.id) metaById[String(m.id)] = { archetype: m.archetype, shotZone: m.shotZone || null, recentForm: m.recentForm || null, oppAdj: m.oppAdj || null, matchup: m.matchup || null, regime: m.regime || null };
+  for (const m of merged) if (m.id) metaById[String(m.id)] = { archetype: m.archetype, shotZone: m.shotZone || null, recentForm: m.recentForm || null, oppAdj: m.oppAdj || null, matchup: m.matchup || null, regime: m.regime || null, cardInfo: m.cardInfo || null };
   const attach = (arr) => (arr || []).map((c) => {
     const meta = c.playerId != null ? metaById[String(c.playerId)] : null;
     const regime = meta ? meta.regime : (c.regime || null);
@@ -353,7 +383,7 @@ export async function analyzeSlate(io) {
     // Always run gradeTier so research props get baseRate/lift context.
     const cg = gradeTier({ market: c.market, side: c.side, regime }, calibration, CONFIGS.NBA);
     const displayTier = engineIsBet ? cg.tier : (cg.demoted ? 'PASS' : (c.tier || 'PASS'));
-    const base = meta ? { ...c, archetype: meta.archetype, shotZone: meta.shotZone, recentForm: meta.recentForm, oppAdj: meta.oppAdj, matchup: meta.matchup } : { ...c };
+    const base = meta ? { ...c, archetype: meta.archetype, shotZone: meta.shotZone, recentForm: meta.recentForm, oppAdj: meta.oppAdj, matchup: meta.matchup, cardInfo: meta.cardInfo } : { ...c };
     return {
       ...base,
       regime,
@@ -439,12 +469,16 @@ export async function analyzeSlate(io) {
   const candOut = withVerdicts(attach(candidates));
   const slateOut = withVerdicts(attach(slatePlayers));
   const verdictBoard = buildVerdictBoard(slateOut);
+  const playerCards = buildPlayerCards(slateOut);
+  // cardInfo lives on playerCards only — drop the per-row copies (~3x duplication)
+  for (const r of slateOut) delete r.cardInfo;
+  for (const r of candOut) delete r.cardInfo;
   return {
     date,
     count: candidates.length,
     candidates: candOut,
     players: slateOut,
-    playerCards: buildPlayerCards(slateOut),
+    playerCards,
     keyReads,
     verdictBoard,
     gameTotals: projectSlateTotals(schedule, { bbrefTeams, injuryIdx, rosterIndex, bbrefAdv }, CONFIGS.NBA),
