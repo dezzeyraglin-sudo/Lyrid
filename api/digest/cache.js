@@ -7,6 +7,8 @@
 // -----------------------------------------------------------------------------
 
 import { createClient } from '@supabase/supabase-js';
+import { isAdminUser } from '../_lib/entitlements.js';
+import { discordIdFromAuthUser } from '../_lib/auth.js';
 
 const FOUNDER_USER_ID      = process.env.FOUNDER_USER_ID;
 const SUPABASE_URL         = process.env.SUPABASE_URL;
@@ -23,7 +25,11 @@ export default async function handler(req, res) {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
   const { data: userData, error: userErr } = await supabase.auth.getUser(token);
   if (userErr || !userData?.user) return res.status(401).json({ error: 'bad_token' });
-  if (FOUNDER_USER_ID && userData.user.id !== FOUNDER_USER_ID) return res.status(403).json({ error: 'not_founder' });
+  // Fail closed: only the owner/admins (FOUNDER_USER_ID, LYRID_ADMIN_*) may write.
+  // Before, an unset FOUNDER_USER_ID let any signed-in user write the digest.
+  if (!isAdminUser({ id: userData.user.id, email: userData.user.email, discordId: discordIdFromAuthUser(userData.user) })) {
+    return res.status(403).json({ error: 'not_founder' });
+  }
 
   const body = req.body || {};
   const date = body.date;

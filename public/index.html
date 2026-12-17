@@ -279,6 +279,26 @@
     color:#c0a043;
     border-color:#c0a043;
   }
+
+  .lyrid-auth-tier[data-tier="member"]{
+    color:#7fb08a;
+    border-color:#7fb08a;
+  }
+  /* (Dec 17, 2026) Paywall: upgrade prompt + gated panels. Server enforces; this only draws it. */
+  .lyrid-gated > :not(.lyrid-gate){display:none !important}
+  .lyrid-gate{background:var(--surface-card, #15171c);border:0.5px solid var(--border-hairline, rgba(255,255,255,0.12));border-radius:var(--radius-lg, 14px);padding:28px 22px;margin:16px 0;text-align:center}
+  .lyrid-gate-eyebrow{font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--brand-primary, #8ab4f8);margin:0 0 8px}
+  .lyrid-gate-title{font-family:var(--font-serif, Georgia, serif);font-size:20px;font-weight:500;color:var(--text-primary, #fff);margin:0 0 8px}
+  .lyrid-gate-sub{font-size:13px;color:var(--text-secondary, #aab);margin:0 auto 16px;max-width:460px;line-height:1.5}
+  .lyrid-gate-picks{list-style:none;margin:0 auto 18px;padding:0;max-width:460px;text-align:left;display:flex;flex-direction:column;gap:8px}
+  .lyrid-gate-pick{background:var(--surface-muted, rgba(255,255,255,0.04));border-radius:var(--radius-md, 10px);padding:10px 14px;font-size:13px;color:var(--text-primary, #fff)}
+  .lyrid-gate-pick b{display:block;font-size:14px}
+  .lyrid-gate-pick span{color:var(--text-secondary, #aab);font-size:12px}
+  .lyrid-gate-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-bottom:14px}
+  .lyrid-gate-btn{display:inline-block;background:var(--brand-primary, #8ab4f8);color:var(--text-on-primary, #0b0d10);font-size:13px;font-weight:700;letter-spacing:0.04em;padding:10px 16px;border-radius:var(--radius-md, 10px);text-decoration:none;border:0;cursor:pointer}
+  .lyrid-gate-btn.is-secondary{background:transparent;color:var(--text-primary, #fff);border:0.5px solid var(--border-hairline, rgba(255,255,255,0.25))}
+  .lyrid-gate-note{font-size:11px;color:var(--text-secondary, #aab);margin:6px 0 0}
+  .lyrid-gate-legal{font-size:11px;font-weight:700;color:var(--text-secondary, #aab);margin:10px 0 0;letter-spacing:0.04em}
   .lyrid-auth-user-btn{
     display:inline-flex;
     align-items:center;
@@ -4235,6 +4255,8 @@
   function setAuthState(state) {
     const el = $('lyridAuth');
     if (el) el.setAttribute('data-state', state);
+    // Signed out -> fetch the anonymous access map (free tier) for upgrade prompts.
+    if (state === 'signed-out') { try { if (window.LyridAccess) window.LyridAccess.load(); } catch (_) {} }
   }
 
   async function loadSupabase() {
@@ -4290,6 +4312,7 @@
         if (res.ok) {
           const data = await res.json();
           currentMe = data.user || null;
+          try { if (window.LyridAccess && data.access) window.LyridAccess.set(data.access); } catch (_) {}
         } else if (res.status === 401) {
           await sb.auth.signOut();
           currentSession = null;
@@ -4299,10 +4322,12 @@
           return;
         } else {
           currentMe = null;
+          try { if (window.LyridAccess) window.LyridAccess.load(); } catch (_) {}
         }
       } catch (err) {
         console.warn('[lyrid-auth] /api/auth/me failed:', err.message);
         currentMe = null;
+        try { if (window.LyridAccess) window.LyridAccess.load(); } catch (_) {}
       }
 
       renderSignedIn(session, currentMe);
@@ -4512,6 +4537,158 @@
     isReady: function() { return authReady; },
     refresh: refreshAuthState
   };
+})();
+</script>
+
+<!-- ACCESS / PAYWALL UI (Dec 17, 2026) — draws upgrade prompts from /api/access.
+     The server (api/_lib/paywall.js) is what actually withholds paid data;
+     this only shows the right card. Tier map: api/_lib/access-config.js -->
+<script>
+(function() {
+  'use strict';
+  var access = null;
+  var teasers = {};   // feature -> { picks, total, label }
+  var TAB_FEATURES = { nba: 'nba.board', nfl: 'nfl.board', wnba: 'wnba.board', tennis: 'tennis', cs2: 'cs2' };
+  var SPORT_NAMES = { 'nba.board': 'NBA', 'nfl.board': 'NFL', 'wnba.board': 'WNBA' };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function feat(key) { return access && access.features ? access.features[key] : null; }
+  function can(key) {
+    var f = feat(key);
+    return !f || f.allowed !== false;   // unknown yet -> don't draw a gate (server still enforces)
+  }
+  function signedIn() {
+    try { return !!(window.lyridAuth && window.lyridAuth.getSession && window.lyridAuth.getSession()); } catch (_) { return false; }
+  }
+
+  function buttons(requiredTier) {
+    var c = (access && access.checkout) || {};
+    var p = (access && access.plans) || {};
+    var out = [];
+    if (requiredTier === 'member') {
+      out.push('<a class="lyrid-gate-btn" target="_blank" rel="noopener" href="' + esc(c.memberMonthly || c.store) + '">Start Member · 7-day free trial</a>');
+      out.push('<a class="lyrid-gate-btn is-secondary" target="_blank" rel="noopener" href="' + esc(c.memberWeekly || c.store) + '">Member weekly · $8/wk</a>');
+    }
+    out.push('<a class="lyrid-gate-btn' + (requiredTier === 'member' ? ' is-secondary' : '') + '" target="_blank" rel="noopener" href="' + esc(c.pro || c.store) + '">Go Pro · 30-day free trial</a>');
+    if (!signedIn()) out.push('<button type="button" class="lyrid-gate-btn is-secondary" onclick="window.lyridAuth && window.lyridAuth.signIn()">Already subscribed? Sign in with Discord</button>');
+    var plan = requiredTier === 'member' ? p.member : p.pro;
+    return { html: out.join(''), price: plan ? plan.price : '' , blurb: plan ? plan.blurb : '' };
+  }
+
+  function cardHTML(featureKey, opts) {
+    opts = opts || {};
+    var f = feat(featureKey) || { requiredTier: opts.requiredTier || 'member', label: opts.label || 'This feature', teaser: false };
+    var need = f.requiredTier === 'pro' ? 'Pro' : 'Member';
+    var b = buttons(f.requiredTier);
+    var t = teasers[featureKey];
+    var head, sub, picks = '';
+    if (f.teaser) {
+      var sport = SPORT_NAMES[featureKey] || '';
+      head = 'Today\u2019s top ' + sport + ' picks';
+      if (t && t.picks && t.picks.length) {
+        picks = '<ul class="lyrid-gate-picks">' + t.picks.map(function(p) {
+          return '<li class="lyrid-gate-pick"><b>' + esc(p.matchup) + '</b>' + esc(p.market) + ' \u00b7 ' + esc(p.lean) + (p.tier ? ' <span>\u00b7 ' + esc(p.tier) + '</span>' : '') + '</li>';
+        }).join('') + '</ul>';
+        var more = (t.total && t.total > t.picks.length) ? (t.total - t.picks.length) + ' more plays, plus every Take, Lean and Avoid call, are on the full board.' : 'The full board has every Take, Lean and Avoid call.';
+        sub = 'Free preview. ' + more + ' Get it with ' + need + '.';
+      } else if (t) {
+        sub = 'No featured ' + sport + ' plays yet today. ' + need + ' opens the full board the moment it posts.';
+      } else {
+        sub = 'Loading today\u2019s preview\u2026 The full ' + sport + ' board is part of ' + need + '.';
+      }
+    } else {
+      head = esc(f.label) + ' is part of ' + need;
+      sub = b.blurb || ('Upgrade to ' + need + ' to use ' + esc(f.label) + '.');
+    }
+    return '<div class="lyrid-gate" data-gate-feature="' + esc(featureKey) + '">' +
+      '<p class="lyrid-gate-eyebrow">' + esc(need) + (b.price ? ' \u00b7 ' + esc(b.price) : '') + '</p>' +
+      '<p class="lyrid-gate-title">' + head + '</p>' +
+      picks +
+      '<p class="lyrid-gate-sub">' + sub + '</p>' +
+      '<div class="lyrid-gate-actions">' + b.html + '</div>' +
+      '<p class="lyrid-gate-note">Bought on Whop? Sign in with the Discord account that uses the same email as your Whop purchase, and access turns on automatically.</p>' +
+      '<p class="lyrid-gate-legal">' + esc((access && access.responsible) || '21+ | Bet responsibly.') + '</p>' +
+    '</div>';
+  }
+
+  function gateEl(el, featureKey) {
+    if (!el) return;
+    var existing = el.querySelector(':scope > .lyrid-gate');
+    if (can(featureKey)) {
+      if (existing) existing.remove();
+      el.classList.remove('lyrid-gated');
+      return;
+    }
+    var html = cardHTML(featureKey);
+    if (existing) existing.outerHTML = html;
+    else el.insertAdjacentHTML('afterbegin', html);
+    el.classList.add('lyrid-gated');
+  }
+
+  function applyAll() {
+    Object.keys(TAB_FEATURES).forEach(function(tab) {
+      gateEl(document.getElementById(tab + '-panel'), TAB_FEATURES[tab]);
+    });
+    gateEl(document.getElementById('parlay-maker'), 'parlay.maker');
+  }
+
+  function set(a) {
+    if (!a || !a.features) return;
+    access = a;
+    applyAll();
+    try { document.dispatchEvent(new CustomEvent('lyrid:access', { detail: a })); } catch (_) {}
+  }
+
+  var loading = null;
+  function load() {
+    if (loading) return loading;
+    loading = fetch('/api/access', { cache: 'no-store' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(a) { if (a) set(a); })
+      .catch(function(e) { console.warn('[lyrid-access] load failed:', e && e.message); })
+      .then(function() { loading = null; });
+    return loading;
+  }
+
+  // Watch paid API responses for the server's paywall marker.
+  (function wrapFetch() {
+    var prev = window.fetch;
+    window.fetch = function(input, init) {
+      return prev(input, init).then(function(res) {
+        try {
+          var mark = res.headers && res.headers.get && res.headers.get('X-Lyrid-Paywall');
+          if (mark) {
+            res.clone().json().then(function(body) {
+              var key = (body && body.paywall && body.paywall.feature) || (body && body.feature);
+              if (!key) return;
+              if (body.paywall && body.paywall.teaser) teasers[key] = { picks: body.teaserPicks || [], total: body.paywall.total };
+              if (access && access.features && access.features[key]) access.features[key].allowed = false;
+              applyAll();
+            }).catch(function() {});
+          }
+        } catch (_) {}
+        return res;
+      });
+    };
+  })();
+
+  // Re-draw when a gated panel becomes visible (several switchTab versions exist).
+  function observePanels() {
+    if (!window.MutationObserver) return;
+    var mo = new MutationObserver(function() { if (access) applyAll(); });
+    Object.keys(TAB_FEATURES).forEach(function(tab) {
+      var el = document.getElementById(tab + '-panel');
+      if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observePanels);
+  else observePanels();
+
+  window.LyridAccess = { set: set, load: load, can: can, cardHTML: cardHTML, apply: applyAll, get: function() { return access; } };
 })();
 </script>
 
@@ -9636,6 +9813,11 @@ async function analyzeGame(gamePk, forceDeep) {
         try {
           const body = await res.json();
           if (body.error) detail = body.error;
+          // Paywall: show the upgrade prompt instead of an error.
+          if ((body.code === 'UPGRADE_REQUIRED' || body.code === 'AUTH_REQUIRED') && window.LyridAccess) {
+            container.innerHTML = window.LyridAccess.cardHTML(body.feature || 'mlb.board', { requiredTier: body.requiredTier, label: 'MLB game breakdowns' });
+            return;
+          }
           if (body.code === 'UPGRADE_REQUIRED_PRO') detail = 'Pro subscription required for deep mode.';
           if (body.code === 'UPGRADE_REQUIRED_SHARP') detail = 'Sharp subscription required.';
           if (body.code === 'QUOTA_EXCEEDED') detail = 'Daily limit reached. Upgrade to Pro for unlimited analyses.';
@@ -9652,7 +9834,7 @@ async function analyzeGame(gamePk, forceDeep) {
     container.innerHTML = err.message.includes('Daily limit') ? `
       <div style="background:var(--surface-card);border:0.5px solid var(--border-hairline);border-radius:var(--radius-lg);padding:48px 24px;margin-top:16px;text-align:center">
         <p class="lyrid-eyebrow" style="margin-bottom:8px;color:var(--data-negative)">Daily limit reached</p>
-        <p style="font-family:var(--font-serif);font-size:18px;font-weight:500;color:var(--text-primary);margin:0 0 16px">You've used your 3 free analyses for today.</p>
+        <p style="font-family:var(--font-serif);font-size:18px;font-weight:500;color:var(--text-primary);margin:0 0 16px">You've used today's deep analyses on your plan.</p>
         <a href="https://whop.com/checkout/plan_1RYyy7yMPOyXV/" target="_blank" rel="noopener" style="display:inline-block;background:var(--brand-primary);color:var(--text-on-primary);font-size:13px;font-weight:600;letter-spacing:0.06em;padding:12px 24px;border-radius:var(--radius-sm);text-decoration:none">Upgrade to Pro →</a>
       </div>` : `
       <div style="background:var(--surface-card);border:0.5px solid var(--border-hairline);border-radius:var(--radius-lg);padding:48px 24px;margin-top:16px;text-align:center">

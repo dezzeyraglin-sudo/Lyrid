@@ -20,7 +20,9 @@ import { getRecentFormCached, fetchHitterGameLog } from './_lib/recentForm.js';
 import { getMatchupConversionRates } from './_lib/conversionRate.js';
 import { getLineupRispPerformance, applyRispAdjustment, buildLineupConversionTier } from './_lib/batterRisp.js';
 import { fetchPitcherPropsLines, getPitcherLinesByName } from './_lib/pitcherPropsLines.js';
-import { tryAuth, checkAndIncrementQuota, AuthError } from './_lib/auth.js';
+import { checkAndIncrementQuota, AuthError } from './_lib/auth.js';
+import { paywall } from './_lib/paywall.js';
+import { checkoutLinks } from './_lib/access-config.js';
 import { computeHitProbability, computeHrProbability, computeXbhProbability } from './_lib/contactProbability.js';
 import { computeCompoundProbabilities } from './_lib/compoundProbability.js';
 import { getGameEcosystems } from './_lib/teamEcosystem.js';
@@ -237,8 +239,11 @@ export default async function handler(req, res) {
   // ============ AUTH + QUOTA GATE ============
   // Free tier: 3 deep analyses per day. Pro/Sharp: unlimited. Anonymous: must sign in for deep.
   // Fast mode is unrestricted for everyone (no quota check).
-  const user = await tryAuth(req, res);
-  if (res.headersSent) return;
+  // Paywall: MLB game breakdowns are Member+. Deep mode is metered per plan
+  // (DAILY_QUOTAS in api/_lib/access-config.js).
+  const gate = await paywall(req, res, 'mlb.board');
+  if (gate.done) return;
+  const user = gate.user;
 
   let quotaInfo = null;
   if (deepMode) {
@@ -250,7 +255,7 @@ export default async function handler(req, res) {
           error: err.message,
           code: err.code,
           tier: user?.tier || null,
-          upgradeUrl: '/upgrade',
+          checkout: checkoutLinks(),
         });
       }
       console.error('[analyze] quota check failed:', err);

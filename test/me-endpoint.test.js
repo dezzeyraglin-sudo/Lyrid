@@ -12,6 +12,7 @@ delete process.env.MONETIZATION_LAUNCHED;  // default pre-monetization mode
 
 const { default: handler } = await import('../api/auth/me.js');
 const { _setAdminClientForTesting } = await import('../api/_lib/supabase-admin.js');
+const { createMockSupabase } = await import('./helpers/mockSupabase.js');
 
 let passed = 0, failed = 0;
 const allTests = [];
@@ -121,41 +122,18 @@ test('unauthenticated request returns 401 when monetization launched', async () 
   delete process.env.MONETIZATION_LAUNCHED;
 });
 
+function liveMock(profile, user) {
+  return createMockSupabase({
+    tables: { profiles: [profile], daily_usage: [{ user_id: profile.id, date: 'x', deep_analyses_count: 0 }], whop_webhook_events: [], subscription_events: [] },
+    users: [{ ...user, token: 'valid_token' }],
+  });
+}
+
 test('authenticated Pro user returns tier=pro and usage', async () => {
   process.env.MONETIZATION_LAUNCHED = 'true';
-
-  const mockUser = { id: 'uuid-pro-user', email: 'pro@example.com' };
-  const mockEntitlement = {
-    user_id: 'uuid-pro-user',
-    tier: 'pro',
-    subscription_status: 'active',
-    subscription_period_end: '2026-07-01T00:00:00Z',
-    is_pro_active: true,
-    is_sharp_active: false,
-  };
-  const mockUsage = { deep_analyses_count: 0 };  // Pro users have no quota; this should be ignored
-
-  const mockSupabase = {
-    auth: {
-      async getUser(token) {
-        if (token === 'valid_token') return { data: { user: mockUser }, error: null };
-        return { data: { user: null }, error: { message: 'Invalid' } };
-      }
-    },
-    from(table) {
-      return {
-        select() { return this; },
-        eq(_col, _val) { return this; },
-        single() {
-          if (table === 'entitlements') return Promise.resolve({ data: mockEntitlement, error: null });
-          if (table === 'daily_usage') return Promise.resolve({ data: mockUsage, error: null });
-          return Promise.resolve({ data: null, error: { message: 'unknown table' } });
-        }
-      };
-    }
-  };
-
-  _setAdminClientForTesting(mockSupabase);
+  _setAdminClientForTesting(liveMock(
+    { id: 'uuid-pro-user', email: 'pro@example.com', tier: 'pro', subscription_source: 'whop', subscription_status: 'active', subscription_period_end: '2099-07-01T00:00:00Z' },
+    { id: 'uuid-pro-user', email: 'pro@example.com' }));
 
   const req = makeReq({ headers: { authorization: 'Bearer valid_token' } });
   const res = makeRes();
@@ -168,6 +146,7 @@ test('authenticated Pro user returns tier=pro and usage', async () => {
   assert.strictEqual(res.body.user.isPro, true);
   assert.strictEqual(res.body.user.isSharp, false);
   assert.strictEqual(res.body.preMonetization, false);
+  assert.strictEqual(res.body.access.tier, 'pro');
 
   _setAdminClientForTesting(null);
   delete process.env.MONETIZATION_LAUNCHED;
@@ -175,34 +154,7 @@ test('authenticated Pro user returns tier=pro and usage', async () => {
 
 test('free tier user gets tier=free, isPro=false', async () => {
   process.env.MONETIZATION_LAUNCHED = 'true';
-
-  const mockSupabase = {
-    auth: {
-      async getUser(token) {
-        return { data: { user: { id: 'uuid-free', email: 'free@example.com' } }, error: null };
-      }
-    },
-    from(table) {
-      return {
-        select() { return this; },
-        eq() { return this; },
-        single() {
-          if (table === 'entitlements') {
-            return Promise.resolve({
-              data: {
-                user_id: 'uuid-free', tier: 'free', subscription_status: null,
-                subscription_period_end: null, is_pro_active: false, is_sharp_active: false
-              },
-              error: null
-            });
-          }
-          return Promise.resolve({ data: { deep_analyses_count: 2 }, error: null });
-        }
-      };
-    }
-  };
-
-  _setAdminClientForTesting(mockSupabase);
+  _setAdminClientForTesting(liveMock({ id: 'uuid-free', email: 'free@example.com', tier: 'free' }, { id: 'uuid-free', email: 'free@example.com' }));
 
   const req = makeReq({ headers: { authorization: 'Bearer valid_token' } });
   const res = makeRes();
@@ -212,48 +164,23 @@ test('free tier user gets tier=free, isPro=false', async () => {
   assert.strictEqual(res.body.user.tier, 'free');
   assert.strictEqual(res.body.user.isPro, false);
   assert.strictEqual(res.body.user.isSharp, false);
+  assert.strictEqual(res.body.access.features['nba.board'].allowed, false);
 
   _setAdminClientForTesting(null);
   delete process.env.MONETIZATION_LAUNCHED;
 });
 
-test('sharp tier user has both isPro and isSharp true', async () => {
+test('legacy sharp tier is treated as Pro (isPro and isSharp true)', async () => {
   process.env.MONETIZATION_LAUNCHED = 'true';
+  _setAdminClientForTesting(liveMock(
+    { id: 'uuid-sharp', email: 's@example.com', tier: 'sharp', subscription_source: 'whop', subscription_status: 'active', subscription_period_end: '2099-12-01' },
+    { id: 'uuid-sharp', email: 's@example.com' }));
 
-  const mockSupabase = {
-    auth: {
-      async getUser(token) {
-        return { data: { user: { id: 'uuid-sharp', email: 's@example.com' } }, error: null };
-      }
-    },
-    from(table) {
-      return {
-        select() { return this; },
-        eq() { return this; },
-        single() {
-          if (table === 'entitlements') {
-            return Promise.resolve({
-              data: {
-                user_id: 'uuid-sharp', tier: 'sharp',
-                subscription_status: 'active', subscription_period_end: '2026-12-01',
-                is_pro_active: true, is_sharp_active: true
-              },
-              error: null
-            });
-          }
-          return Promise.resolve({ data: { deep_analyses_count: 0 }, error: null });
-        }
-      };
-    }
-  };
-
-  _setAdminClientForTesting(mockSupabase);
-
-  const req = makeReq({ headers: { authorization: 'Bearer sharp_token' } });
+  const req = makeReq({ headers: { authorization: 'Bearer valid_token' } });
   const res = makeRes();
   await handler(req, res);
 
-  assert.strictEqual(res.body.user.tier, 'sharp');
+  assert.strictEqual(res.body.user.tier, 'pro');
   assert.strictEqual(res.body.user.isPro, true);
   assert.strictEqual(res.body.user.isSharp, true);
 

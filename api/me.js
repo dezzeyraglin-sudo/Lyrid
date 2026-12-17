@@ -7,7 +7,9 @@
 
 import { tryAuth, getDailyUsage } from './_lib/auth.js';
 import { getSupabaseAdmin, isSupabaseConfigured } from './_lib/supabase-admin.js';
-import { reconcileEntitlementByEmail } from './_lib/reconcile-entitlement.js';
+import { reconcileEntitlement } from './_lib/reconcile-entitlement.js';
+import { accessFor } from './_lib/paywall.js';
+import { DAILY_QUOTAS } from './_lib/access-config.js';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -26,7 +28,8 @@ export default async function handler(req, res) {
       authenticated: false,
       tier: 'free',
       anonymous: true,
-      quotas: {
+      access: accessFor({ ...user, tier: effectiveTier }),
+    quotas: {
         deep_analyses: { used: 0, limit: 0, message: 'Sign in to use deep mode' },
       },
     });
@@ -42,7 +45,7 @@ export default async function handler(req, res) {
   if (isSupabaseConfigured()) {
     try {
       const admin = await getSupabaseAdmin();
-      const recon = await reconcileEntitlementByEmail(admin, user.id, user.email);
+      const recon = await reconcileEntitlement(admin, { id: user.id, email: user.email, discordId: user.discordId });
       if (recon.reconciled && recon.tier) reconciledTier = recon.tier;
     } catch (err) {
       console.warn('[me] Entitlement reconcile failed:', err.message);
@@ -52,7 +55,7 @@ export default async function handler(req, res) {
   // tryAuth read the tier BEFORE the reconcile above ran, so fold a just-healed
   // upgrade into what we return on this same response.
   const effectiveTier = reconciledTier || user.tier;
-  const effectiveIsPro = reconciledTier ? reconciledTier === 'pro' : user.isPro;
+  const effectiveIsPro = reconciledTier ? reconciledTier === 'pro' : Boolean(user.isPro);
   const effectiveStatus = reconciledTier ? 'active' : (user.profile?.subscription_status || 'inactive');
 
   let usage = { deep_analyses: 0 };
@@ -62,7 +65,7 @@ export default async function handler(req, res) {
     console.warn('[me] Failed to fetch daily usage:', err.message);
   }
 
-  const dailyLimit = effectiveTier === 'free' ? 3 : Infinity;
+  const dailyLimit = DAILY_QUOTAS[effectiveTier]?.deep_analyses ?? 0;
 
   return res.status(200).json({
     authenticated: true,

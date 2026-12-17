@@ -1,3 +1,4 @@
+import { paywall } from '../_lib/paywall.js';
 // api/tennis/batch.mjs — analyze MANY matches in one request (server-side), so the Cleanest Edges
 // board can fill instantly instead of one slow HTTP round-trip per match. Mirrors how MLB returns a
 // full slate's analyses at once. Pulls each match's PrizePicks lines so props populate (rankable).
@@ -60,6 +61,9 @@ function analyzeOne(index, E, m, lines) {
 const LINE_KEYS = ['totalGames', 'fantasyA', 'fantasyB', 'gamesWonA', 'gamesWonB', 'breakPointsWonA', 'breakPointsWonB', 'totalTieBreaks', 'acesA', 'acesB', 'dfA'];
 
 export default async function handler(req, res) {
+  // Paywall: Tennis is a Pro feature (api/_lib/access-config.js).
+  const gate = await paywall(req, res, 'tennis');
+  if (gate.done) return;
   try {
     const q = req.query || {};
     const origin = `https://${req.headers.host}`;

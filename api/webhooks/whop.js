@@ -1,593 +1,316 @@
 // api/webhooks/whop.js
 //
-// WHOP SUBSCRIPTION WEBHOOK HANDLER (May 30, 2026)
+// WHOP WEBHOOK -> LYRID ACCESS (rewritten Dec 17, 2026)
 //
-// Receives subscription lifecycle events from Whop and translates them into
-// updates on the `profiles` and `subscription_events` tables in Supabase.
+// Paste this URL into Whop (Dashboard -> Developer -> Webhooks):
+//     https://lyrid.app/api/webhooks/whop
+// Events to tick: membership.activated, membership.deactivated,
+//   membership.updated, membership.cancel_at_period_end_changed,
+//   payment.succeeded, payment.failed, refund.created, refund.updated,
+//   dispute.created   (invoice.paid / invoice.past_due optional)
 //
-// EVENTS WE HANDLE
-//   - membership_activated:   user subscribed (or trial converted to paid)
-//   - membership_deactivated: user cancelled, expired, refunded, or banned
+// What happens per event
+//   purchase / trial start   membership.activated (trialing|active) -> tier = Member or Pro
+//   renewal                  payment.succeeded -> status active, paid-through date moves
+//   cancel (end of period)   membership.cancel_at_period_end_changed -> flag saved, access kept
+//   expiry / cancel now      membership.deactivated -> tier = free
+//   failed payment           payment.failed -> past_due, access kept PAST_DUE_GRACE_DAYS
+//   refund / chargeback      refund.created / dispute.created -> access revoked now
 //
-// EVENT → DATABASE MAPPING
+// Safety
+//   - Signature (Standard Webhooks, ws_ secret) checked on every request, and
+//     the request is refused when WHOP_WEBHOOK_SECRET is missing. The old
+//     handler skipped the check entirely when the secret was unset.
+//   - Timestamps older/newer than 5 minutes are refused (replays).
+//   - Each webhook-id is recorded in whop_webhook_events; repeats return 200
+//     without touching the profile. Updates are also state-based, so even a
+//     repeat that slips through sets the same values again.
+//   - With WHOP_API_KEY set, the membership's CURRENT state is read from the
+//     Whop API before writing, so out-of-order deliveries can't leave a stale
+//     state. Without it, events older than the last applied one are skipped.
+//   - Buyers who haven't signed in to lyrid.app yet are stored as 'unmatched'
+//     and applied on their first sign-in (api/_lib/reconcile-entitlement.js).
 //
-//   On `membership_activated` for the PRO product (prod_lmpUuEximUX8d):
-//     UPDATE profiles SET
-//       tier = 'pro',
-//       subscription_source = 'whop',
-//       subscription_id = <whop membership id>,
-//       subscription_status = 'active',
-//       subscription_period_end = <renewal_period_end from Whop>,
-//       updated_at = NOW()
-//     WHERE id = <user.id from auth.users>
-//
-//   On `membership_activated` for the MEMBER product (prod_zcXCHFY02Q5pf):
-//     UPDATE profiles SET
-//       tier = 'free',  ← Member tier doesn't grant tool access
-//       subscription_source = 'whop',
-//       subscription_id = <whop membership id>,
-//       subscription_status = 'active',
-//       subscription_period_end = <period_end>,
-//       updated_at = NOW()
-//     WHERE id = <user.id>
-//
-//   On `membership_deactivated`:
-//     UPDATE profiles SET
-//       subscription_status = 'canceled',
-//       updated_at = NOW()
-//     WHERE id = <user.id>
-//
-//     We keep tier and subscription_period_end so the user retains access
-//     until the end of their billing period (grace period built into the
-//     entitlements view).
-//
-// IMPORTANT: USER MATCHING
-//   Whop webhook events include the user's Discord ID. We match this to a
-//   Supabase auth user by looking up the user_metadata.provider_id (Discord
-//   sets this during OAuth) or raw_user_meta_data.sub. If no match, we still
-//   log the event but cannot apply the update — the user must sign in via
-//   Discord OAuth first so we have their profile.
-//
-// SIGNATURE VERIFICATION
-//   Whop signs webhooks with HMAC-SHA256 using WHOP_WEBHOOK_SECRET. We
-//   verify the X-Whop-Signature header before doing anything else. Reject
-//   any request whose signature doesn't match.
-//
-// IDEMPOTENCY
-//   Whop may deliver the same webhook multiple times. We use the event ID
-//   as a deduplication key in subscription_events (UNIQUE constraint on
-//   source + event_type + payload hash). Re-deliveries become no-ops.
-//
-// FAILURE BEHAVIOR
-//   - Invalid signature: 401, do not log event
-//   - Unknown event type: 200 (acknowledge so Whop stops retrying), log to subscription_events
-//   - Database error: 500 (Whop will retry)
-//   - Unknown product ID: 200, log event, no profile update
+// Responses: 200 handled/ignored/duplicate/unmatched · 400 bad JSON ·
+// 401 bad signature · 500 database error (Whop retries ~3 days) ·
+// 503 webhook secret not configured.
 
-import crypto from 'crypto';
 import { getSupabaseAdmin, isSupabaseConfigured } from '../_lib/supabase-admin.js';
+import {
+  verifyWhopSignature, parseWhopEvent, isHandled, decideProfileUpdate,
+  fetchMembership, fetchPaymentMembershipId, lowerHeaders, tierForWhop,
+} from '../_lib/whop.js';
 
-const WHOP_API_BASE = 'https://api.whop.com/api/v5';
+// ---------------------------------------------------------------------------
+// Supabase helpers (exported for tests and the reconcile step)
+// ---------------------------------------------------------------------------
 
-/**
- * Verify Whop webhook signature using the Standard Webhooks spec.
- *
- * Whop uses the Standard Webhooks signature format:
- *   - Header `webhook-id` — message ID
- *   - Header `webhook-timestamp` — Unix timestamp
- *   - Header `webhook-signature` — one or more signatures in `v1,base64sig` format
- *
- * The signed payload is constructed as:
- *   `${webhook-id}.${webhook-timestamp}.${body}`
- *
- * The signature is HMAC-SHA256, base64-encoded.
- *
- * The signing secret has format `whsec_<base64_secret>`. We strip the prefix
- * and base64-decode to get the actual HMAC key bytes.
- *
- * Reference: https://www.standardwebhooks.com/verifying
- *
- * @param {string} rawBody - raw request body as string
- * @param {Object} headers - request headers (lowercased keys)
- * @returns {boolean} true if any signature matches
- */
-export function verifyStandardWebhookSignature(rawBody, headers) {
-  const secret = process.env.WHOP_WEBHOOK_SECRET;
-  if (!secret || !rawBody || !headers) return false;
+const MISSING_TABLE = new Set(['42P01', 'PGRST205']);
+const MISSING_COLUMN = new Set(['42703', 'PGRST204']);
+const LEGACY_PROFILE_COLUMNS = ['tier', 'subscription_source', 'subscription_id', 'subscription_status', 'subscription_period_end', 'updated_at'];
 
-  const id = headers['webhook-id'];
-  const timestamp = headers['webhook-timestamp'];
-  const signatureHeader = headers['webhook-signature'];
-
-  if (!id || !timestamp || !signatureHeader) return false;
-
-  // Build the signed payload
-  const signedPayload = `${id}.${timestamp}.${rawBody}`;
-
-  // Derive the HMAC key from the secret. Standard Webhooks format is
-  // `whsec_<base64-encoded-key>`. We strip the prefix and base64-decode.
-  let keyBytes;
-  if (secret.startsWith('whsec_')) {
-    try {
-      keyBytes = Buffer.from(secret.slice('whsec_'.length), 'base64');
-    } catch {
-      return false;
-    }
-  } else {
-    // If the secret doesn't have the prefix, treat as raw bytes
-    keyBytes = Buffer.from(secret, 'utf8');
+/** Record the delivery. Returns 'new' | 'duplicate' | 'retry' | 'untracked'. */
+export async function claimDelivery(supabase, ev) {
+  if (!ev.webhookId) return 'untracked';
+  const row = {
+    webhook_id: ev.webhookId,
+    event_type: ev.type,
+    membership_id: ev.membershipId || null,
+    email: ev.membership?.email || null,
+    discord_id: ev.membership?.discordId || null,
+    status: 'received',
+    payload: ev.raw,
+  };
+  const { error } = await supabase.from('whop_webhook_events').insert(row);
+  if (!error) return 'new';
+  if (MISSING_TABLE.has(error.code)) return 'untracked';
+  if (error.code === '23505') {
+    const { data } = await supabase.from('whop_webhook_events').select('status').eq('webhook_id', ev.webhookId).maybeSingle();
+    // A previous attempt that crashed half-way ('received'/'error') is retried.
+    if (data && (data.status === 'received' || data.status === 'error')) return 'retry';
+    return 'duplicate';
   }
-
-  // Compute the expected signature (base64-encoded HMAC-SHA256)
-  const expectedSig = crypto
-    .createHmac('sha256', keyBytes)
-    .update(signedPayload)
-    .digest('base64');
-
-  // The webhook-signature header may contain multiple space-separated
-  // signatures in the format `v1,<base64sig>`. Match against any of them.
-  const signatures = signatureHeader.split(' ');
-  for (const sig of signatures) {
-    const parts = sig.split(',');
-    if (parts.length !== 2) continue;
-    const [version, providedSig] = parts;
-    if (version !== 'v1') continue;
-
-    // Constant-time comparison
-    try {
-      const expected = Buffer.from(expectedSig, 'base64');
-      const provided = Buffer.from(providedSig, 'base64');
-      if (expected.length !== provided.length) continue;
-      if (crypto.timingSafeEqual(expected, provided)) {
-        return true;
-      }
-    } catch {
-      continue;
-    }
-  }
-
-  return false;
+  console.warn('[whop-webhook] delivery log insert failed:', error.message);
+  return 'untracked';
 }
 
-/**
- * Legacy signature verification using a simple hex HMAC. Kept for backwards
- * compatibility with the original tests and any non-Standard-Webhooks payloads.
- *
- * @deprecated Use verifyStandardWebhookSignature for Whop production traffic.
- */
-export function verifySignature(rawBody, signature) {
-  const secret = process.env.WHOP_WEBHOOK_SECRET;
-  if (!secret || !rawBody || !signature) return false;
-
-  const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-
-  if (expected.length !== signature.length) return false;
-  try {
-    return crypto.timingSafeEqual(
-      Buffer.from(expected, 'hex'),
-      Buffer.from(signature, 'hex')
-    );
-  } catch {
-    return false;
-  }
+export async function finishDelivery(supabase, ev, { status, userId = null, result = null, error = null }) {
+  if (!ev.webhookId) return;
+  const { error: e } = await supabase.from('whop_webhook_events')
+    .update({ status, user_id: userId, result, error, processed_at: new Date().toISOString() })
+    .eq('webhook_id', ev.webhookId);
+  if (e && !MISSING_TABLE.has(e.code)) console.warn('[whop-webhook] delivery log update failed:', e.message);
 }
 
-/**
- * Map a Whop product ID to our internal tier.
- *
- *   Pro product   → 'pro'  (tool access)
- *   Member product → 'free' (no tool access; only Discord role granted)
- *   Unknown product → null (don't touch tier)
- */
-export function tierForProduct(productId) {
-  if (!productId) return null;
-  if (productId === process.env.WHOP_PRO_PRODUCT_ID) return 'pro';
-  if (productId === process.env.WHOP_MEMBER_PRODUCT_ID) return 'free';
-  return null;
+/** Legacy append-only audit log (kept: reconcile reads older rows from it). */
+export async function logEvent(supabase, { userId, eventType, payload }) {
+  const { error } = await supabase.from('subscription_events').insert({
+    user_id: userId || null, source: 'whop', event_type: eventType, raw_payload: payload,
+  });
+  if (error) console.warn('[whop-webhook] Failed to log event:', error.message);
 }
 
-/**
- * Find a Supabase user by EMAIL — the identifier Whop actually sends.
- *
- * Whop's membership webhook payload carries data.user.email but no Discord ID,
- * so this is the primary way we resolve a buyer to a Supabase account.
- *
- * Resolution order:
- *   1. Direct lookup against public.profiles (fast; profiles.email is set by
- *      the signup trigger).
- *   2. Fallback scan of auth.users (authoritative email source) in case the
- *      profiles row doesn't exist yet or its email column wasn't populated.
- *
- * Matching is case-insensitive. Returns a record with at least { id, email }
- * or null if no account uses that email (e.g. the buyer paid on Whop with a
- * different email than they used for Discord sign-in, or hasn't signed in yet).
- */
 export async function findUserByEmail(supabase, email) {
   if (!email) return null;
   const target = String(email).trim().toLowerCase();
   if (!target) return null;
-
-  // Fast path: profiles table, indexed by email.
   try {
-    const { data: rows } = await supabase
-      .from('profiles')
-      .select('id, email')
-      .ilike('email', target)
-      .limit(1);
-    if (rows && rows[0]?.id) {
-      return { id: rows[0].id, email: rows[0].email };
-    }
-  } catch {
-    // fall through to auth.users scan
-  }
-
-  // Fallback: scan auth.users (paginated, same pattern as the Discord lookup).
-  let page = 1;
-  const perPage = 200;
-  while (page <= 20) {  // hard cap at 4000 users searched
-    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage });
-    if (error || !data?.users || data.users.length === 0) return null;
-    for (const u of data.users) {
-      if (u.email && u.email.toLowerCase() === target) return u;
-    }
-    if (data.users.length < perPage) return null;  // last page
-    page++;
+    const { data: rows } = await supabase.from('profiles').select('id, email').ilike('email', target).limit(1);
+    if (rows && rows[0]?.id) return { id: rows[0].id, email: rows[0].email };
+  } catch { /* fall through */ }
+  for (let page = 1; page <= 20; page++) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 200 });
+    if (error || !data?.users?.length) return null;
+    for (const u of data.users) if (u.email && u.email.toLowerCase() === target) return u;
+    if (data.users.length < 200) return null;
   }
   return null;
 }
 
-/**
- * Find a Supabase user by Discord ID by querying auth.users via service-role.
- *
- * Discord OAuth via Supabase stores the Discord user ID in
- * raw_user_meta_data.provider_id (sometimes also in .sub).
- *
- * Returns the user record { id, email, ... } or null if no match.
- */
 export async function findUserByDiscordId(supabase, discordUserId) {
   if (!discordUserId) return null;
-
-  // listUsers paginates; iterate until we find a match or exhaust.
-  // At small scale (< 1000 users) this is fine. At larger scale we'd want
-  // an indexed lookup or to maintain a discord_id column on profiles.
-  // TODO: add profiles.discord_id column + index for O(1) lookup
-  let page = 1;
-  const perPage = 200;
-  while (page <= 20) {  // hard cap at 4000 users searched
-    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage });
-    if (error || !data?.users || data.users.length === 0) return null;
-
+  const want = String(discordUserId);
+  try {
+    const { data: rows, error } = await supabase.from('profiles').select('id, email').eq('discord_id', want).limit(1);
+    if (!error && rows && rows[0]?.id) return rows[0];
+  } catch { /* column may not exist yet */ }
+  for (let page = 1; page <= 20; page++) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 200 });
+    if (error || !data?.users?.length) return null;
     for (const user of data.users) {
       const meta = user.user_metadata || user.raw_user_meta_data || {};
-      const candidates = [
-        meta.provider_id,
-        meta.sub,
-        meta.discord_id,
-        // identities[].provider_id is the canonical place
-        ...(user.identities || []).filter(i => i.provider === 'discord').map(i => i.id || i.provider_id)
-      ].filter(Boolean).map(String);
-
-      if (candidates.includes(String(discordUserId))) {
-        return user;
-      }
+      const ids = [meta.provider_id, meta.sub, meta.discord_id,
+        ...(user.identities || []).filter(i => i.provider === 'discord').map(i => i.id || i.provider_id)]
+        .filter(Boolean).map(String);
+      if (ids.includes(want)) return user;
     }
-
-    if (data.users.length < perPage) return null;  // last page
-    page++;
+    if (data.users.length < 200) return null;
   }
   return null;
 }
 
-/**
- * Insert an audit row in subscription_events for every webhook we process,
- * regardless of whether the profile update succeeded.
- */
-export async function logEvent(supabase, { userId, eventType, payload }) {
-  const { error } = await supabase
-    .from('subscription_events')
-    .insert({
-      user_id: userId || null,
-      source: 'whop',
-      event_type: eventType,
-      raw_payload: payload,
-    });
+export async function findUserByMembershipId(supabase, membershipId) {
+  if (!membershipId) return null;
+  const { data, error } = await supabase.from('profiles').select('id, email').eq('subscription_id', membershipId).limit(1);
+  if (error || !data || !data[0]) return null;
+  return data[0];
+}
+
+export async function loadProfile(supabase, userId) {
+  const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+  if (error) throw new Error('profile read failed: ' + error.message);
+  return data || null;
+}
+
+/** Update a profile; if the new columns aren't there yet, retry with the old ones. */
+export async function updateProfile(supabase, userId, patch) {
+  let { error } = await supabase.from('profiles').update(patch).eq('id', userId);
+  if (error && MISSING_COLUMN.has(error.code)) {
+    const legacy = {};
+    for (const k of LEGACY_PROFILE_COLUMNS) if (k in patch) legacy[k] = patch[k];
+    ({ error } = await supabase.from('profiles').update(legacy).eq('id', userId));
+  }
   if (error) {
-    console.warn('[whop-webhook] Failed to log event:', error.message);
+    if (error.code === '23514') {
+      throw new Error("profiles.tier rejected '" + patch.tier + "' - run migration 20261217_whop_entitlements.sql (adds the 'member' tier)");
+    }
+    throw new Error('profile update failed: ' + error.message);
   }
 }
 
 /**
- * Apply a profile update based on the event.
+ * Apply one parsed event to Supabase. Shared with the login-time reconcile.
+ * @returns {Promise<{ status: 'processed'|'unmatched'|'ignored', userId?: string, result: object }>}
  */
-export async function applyEventToProfile(supabase, { user, eventType, productId, membershipId, periodEnd }) {
-  if (!user) {
-    console.warn('[whop-webhook] No matched user; skipping profile update');
-    return { applied: false, reason: 'no_user_match' };
+export async function applyWhopEvent(supabase, ev, { env = process.env, fetchImpl, userHint = null, skipLog = false } = {}) {
+  const apiKey = env.WHOP_API_KEY;
+  let fromApi = false;
+
+  // Resolve the membership id for payment/refund events that only name a payment.
+  if (!ev.membershipId && ev.paymentId && apiKey) {
+    ev.membershipId = await fetchPaymentMembershipId(ev.paymentId, { apiKey, fetchImpl });
+    if (ev.membership) ev.membership.id = ev.membershipId;
+  }
+  // Read the membership's current state from Whop when we can.
+  if (ev.membershipId && apiKey) {
+    const fresh = await fetchMembership(ev.membershipId, { apiKey, fetchImpl });
+    if (fresh) {
+      ev.membership = { ...ev.membership, ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v != null)) };
+      fromApi = true;
+    }
   }
 
-  // FOOLPROOF LIFETIME: never let a Whop subscription event override a
-  // lifetime grant. Lifetime members are managed manually and must be insulated
-  // from activation/deactivation events (e.g. a Whop trial lapsing should not
-  // flip a lifetime member's status to 'canceled').
+  const m = ev.membership || {};
+  const user = userHint ||
+    (await findUserByMembershipId(supabase, ev.membershipId)) ||
+    (await findUserByEmail(supabase, m.email)) ||
+    (await findUserByDiscordId(supabase, m.discordId));
+
+  if (!skipLog) await logEvent(supabase, { userId: user?.id || null, eventType: ev.type, payload: ev.raw });
+
+  if (!user) return { status: 'unmatched', result: { reason: 'no_user_match', email: m.email ? 'present' : 'missing' } };
+
+  const profile = await loadProfile(supabase, user.id);
+  // Auth user exists but the profiles row doesn't (yet): keep it for the login reconcile.
+  if (!profile) return { status: 'unmatched', result: { reason: 'no_profile_row' } };
+  const decision = decideProfileUpdate(ev, profile, { env, fromApi });
+  if (decision.action === 'none') return { status: 'ignored', userId: user.id, result: { reason: decision.reason } };
+
+  await updateProfile(supabase, user.id, decision.patch);
+  return {
+    status: 'processed', userId: user.id,
+    result: { action: decision.action, tier: decision.tier, reason: decision.reason, newAccess: Boolean(decision.newAccess), fromApi },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Optional Discord shout-out for new subscribers (no names, no emails)
+// ---------------------------------------------------------------------------
+
+export function discordNoticeEnabled(env = process.env) {
+  const v = String(env.WHOP_DISCORD_NOTIFY || '').toLowerCase();
+  return v === 'on' || v === 'true' || v === '1' || v === 'yes';
+}
+
+export async function postNewSubscriberNotice({ tier, status }, { env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const url = env.DISCORD_SUBSCRIBER_WEBHOOK || env.DISCORD_PUBLISH_WEBHOOK;
+  if (!discordNoticeEnabled(env) || !url) return false;
+  const label = tier === 'pro' ? 'Pro' : 'Member';
+  const what = status === 'trialing' ? 'started a ' + label + ' trial' : 'joined ' + label;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 1500);
   try {
-    const { data: existing } = await supabase
-      .from('profiles')
-      .select('subscription_source')
-      .eq('id', user.id)
-      .maybeSingle();
-    if (existing?.subscription_source === 'lifetime') {
-      return { applied: false, reason: 'lifetime_protected' };
-    }
-  } catch {
-    // If this pre-check fails, fall through and process normally — a transient
-    // read error shouldn't silently drop a legitimate subscription update.
+    const r = await fetchImpl(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
+      body: JSON.stringify({ username: 'Lyrid', content: 'Someone just ' + what + ' on Lyrid. Welcome in! lyrid.app' }),
+    });
+    return r.ok;
+  } catch (e) {
+    console.warn('[whop-webhook] discord notice failed:', e && e.message);
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
-
-  // Accept both `membership.activated` (Whop's actual format) and
-  // `membership_activated` (legacy format used in tests and some integrations)
-  const isActivation = eventType === 'membership.activated' || eventType === 'membership_activated';
-  const isDeactivation = eventType === 'membership.deactivated' || eventType === 'membership_deactivated';
-
-  if (isActivation) {
-    const tier = tierForProduct(productId);
-    if (tier === null) {
-      console.warn(`[whop-webhook] Unknown product ${productId}; skipping profile update`);
-      return { applied: false, reason: 'unknown_product' };
-    }
-
-    const { error } = await supabase
-      .from('profiles')
-      .update({
-        tier,
-        subscription_source: 'whop',
-        subscription_id: membershipId || null,
-        subscription_status: 'active',
-        subscription_period_end: periodEnd || null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', user.id);
-
-    if (error) {
-      console.error('[whop-webhook] Profile update failed:', error.message);
-      return { applied: false, reason: 'db_error', detail: error.message };
-    }
-    return { applied: true, tier };
-  }
-
-  if (isDeactivation) {
-    // Mark canceled but keep tier + period_end so user retains access
-    // until subscription_period_end (grace period built into entitlements view)
-    const { error } = await supabase
-      .from('profiles')
-      .update({
-        subscription_status: 'canceled',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', user.id);
-
-    if (error) {
-      console.error('[whop-webhook] Profile cancel update failed:', error.message);
-      return { applied: false, reason: 'db_error', detail: error.message };
-    }
-    return { applied: true, status: 'canceled' };
-  }
-
-  return { applied: false, reason: 'unhandled_event_type' };
 }
 
-/**
- * Extract the Whop event fields we care about.
- * Defensive about field locations because Whop's payload shape can vary.
- */
-export function parseEvent(payload) {
-  if (!payload || typeof payload !== 'object') return null;
+// ---------------------------------------------------------------------------
+// HTTP
+// ---------------------------------------------------------------------------
 
-  // Whop event envelope:
-  //   { type: 'membership_activated', data: { ...membership object } }
-  // Some webhook flavors use `action` instead of `type` or nest under `event`.
-  const type = payload.type || payload.event || payload.action;
-  const data = payload.data || payload.membership || payload;
-
-  if (!type) return null;
-
-  // Discord ID location can vary:
-  //   data.user.discord_id
-  //   data.user.discord?.id
-  //   data.discord_id
-  //   data.discord_user?.id
-  const user = data.user || {};
-  const discordId =
-    data.discord_user_id ||
-    user.discord_id ||
-    user.discord?.id ||
-    data.discord_id ||
-    data.discord_user?.id ||
-    null;
-
-  // Whop's real membership webhook identifies the buyer by email
-  // (data.user.email) — it does NOT include a Discord ID. Email is the
-  // reliable join key to our Supabase users; discordId is kept only as a
-  // best-effort fallback for any legacy/custom payloads that carry it.
-  const email =
-    user.email ||
-    data.email ||
-    data.user_email ||
-    null;
-
-  const productId = data.product_id || data.product?.id || null;
-  const membershipId = data.id || data.membership_id || null;
-
-  // Period end can be at various paths
-  const periodEnd =
-    data.expires_at ||
-    data.renewal_period_end ||
-    data.period_end ||
-    data.current_period_end ||
-    null;
-
-  return { type, email, discordId, productId, membershipId, periodEnd, raw: payload };
-}
-
-/**
- * Read the raw request body as a string. Vercel does NOT provide req.rawBody
- * by default — we have to read the stream ourselves.
- *
- * Vercel auto-parses JSON bodies and assigns to req.body BEFORE the handler
- * runs. But req is still readable as a stream until consumed. The trick: if
- * Vercel hasn't parsed yet (req.readable), read it. If it HAS parsed already,
- * fall back to stringifying req.body — imperfect but the best we can do.
- *
- * For 100% reliable signature verification, the long-term fix is to set
- * `bodyParser: false` in this function's config block. As of Vercel's current
- * runtime, that's done via the request export below, not vercel.json.
- */
 async function readRawBody(req) {
-  // Test-only path: tests pass rawBody directly
-  if (req.rawBody) return req.rawBody;
-
-  // If req is still a readable stream (body not yet parsed), drain it
+  if (typeof req.rawBody === 'string') return req.rawBody;   // tests
   if (req.readable) {
     const chunks = [];
-    for await (const chunk of req) {
-      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-    }
+    for await (const c of req) chunks.push(typeof c === 'string' ? Buffer.from(c) : c);
     return Buffer.concat(chunks).toString('utf8');
   }
-
-  // Fallback: body already parsed by Vercel. Re-stringify deterministically.
-  // This may not produce byte-identical output to what Whop signed; if
-  // signature verification fails repeatedly in production, we need to disable
-  // Vercel's body parser for this route.
+  // Body was pre-parsed: re-serialising rarely matches the signed bytes, so the
+  // signature check will usually (correctly) fail. bodyParser is off below.
   if (typeof req.body === 'string') return req.body;
   if (req.body && typeof req.body === 'object') return JSON.stringify(req.body);
   return '';
 }
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
+  const secret = process.env.WHOP_WEBHOOK_SECRET;
+  if (!secret) {
+    // Fail closed. 503 makes Whop retry, so nothing is lost once the secret is set.
+    console.error('[whop-webhook] WHOP_WEBHOOK_SECRET is not set; refusing unsigned traffic');
+    return res.status(503).json({ error: 'Webhook not configured' });
   }
 
-  // Read the raw body for signature verification BEFORE accessing req.body
-  // (reading req.body would consume the stream)
   const rawBody = await readRawBody(req);
-
-  // Normalize headers to lowercase keys
-  const headers = {};
-  for (const [k, v] of Object.entries(req.headers || {})) {
-    headers[k.toLowerCase()] = v;
+  const headers = lowerHeaders(req.headers);
+  const sig = verifyWhopSignature(rawBody, headers, secret);
+  if (!sig.ok) {
+    console.warn('[whop-webhook] rejected:', sig.reason);
+    return res.status(401).json({ error: 'Invalid signature' });
   }
 
-  // Signature verification using Standard Webhooks spec (Whop's format).
-  // Falls back to legacy hex HMAC if the new format isn't detected (for
-  // backwards compatibility with custom webhook sources).
-  if (process.env.WHOP_WEBHOOK_SECRET) {
-    const hasStandardWebhooksHeaders =
-      headers['webhook-id'] && headers['webhook-timestamp'] && headers['webhook-signature'];
-
-    let valid = false;
-    if (hasStandardWebhooksHeaders) {
-      valid = verifyStandardWebhookSignature(rawBody, headers);
-    } else {
-      // Legacy fallback: simple hex HMAC in x-whop-signature header
-      const legacySig = headers['x-whop-signature'] || headers['x-whop-webhook-signature'] || '';
-      valid = verifySignature(rawBody, legacySig);
-    }
-
-    if (!valid) {
-      console.warn('[whop-webhook] Invalid signature; rejecting');
-      return res.status(401).json({ error: 'Invalid signature' });
-    }
-  }
-
-  // Parse body from the raw string we read
   let payload;
-  try {
-    payload = rawBody ? JSON.parse(rawBody) : (req.body || {});
-  } catch (err) {
-    return res.status(400).json({ error: 'Invalid JSON' });
-  }
+  try { payload = JSON.parse(rawBody); } catch { return res.status(400).json({ error: 'Invalid JSON' }); }
+  const ev = parseWhopEvent(payload, headers);
+  if (!ev) return res.status(400).json({ error: 'Could not parse event' });
 
-  const event = parseEvent(payload);
-  if (!event || !event.type) {
-    return res.status(400).json({ error: 'Could not parse event' });
-  }
-
-  // We only handle two event types; ack everything else with 200 so Whop
-  // doesn't retry indefinitely.
-  //
-  // Whop sends event types as `membership.activated` and `membership.deactivated`
-  // (with dots, Standard Webhooks convention). We accept both formats for
-  // backwards compatibility with any older webhook sources.
-  const isActivation = event.type === 'membership.activated' || event.type === 'membership_activated';
-  const isDeactivation = event.type === 'membership.deactivated' || event.type === 'membership_deactivated';
-
-  if (!isActivation && !isDeactivation) {
-    // Still log to subscription_events for audit
-    if (isSupabaseConfigured()) {
-      try {
-        const supabase = await getSupabaseAdmin();
-        await logEvent(supabase, { userId: null, eventType: event.type, payload });
-      } catch (err) {
-        console.warn('[whop-webhook] Log failed for unhandled event:', err.message);
-      }
-    }
-    return res.status(200).json({ ok: true, ignored: event.type });
-  }
-
-  // If Supabase isn't configured we still ack so Whop doesn't retry
   if (!isSupabaseConfigured()) {
-    console.warn('[whop-webhook] Supabase not configured; cannot process event');
-    return res.status(200).json({ ok: true, supabase: 'not_configured' });
+    console.error('[whop-webhook] Supabase not configured');
+    return res.status(500).json({ error: 'Storage not configured' });
   }
 
-  // Process the event
+  let supabase;
+  try { supabase = await getSupabaseAdmin(); } catch (e) {
+    console.error('[whop-webhook] Supabase init failed:', e.message);
+    return res.status(500).json({ error: 'Storage unavailable' });
+  }
+
+  const claim = await claimDelivery(supabase, ev);
+  if (claim === 'duplicate') return res.status(200).json({ ok: true, duplicate: true });
+
+  if (!isHandled(ev.type)) {
+    await logEvent(supabase, { userId: null, eventType: ev.type, payload });
+    await finishDelivery(supabase, ev, { status: 'ignored', result: { reason: 'event_not_used' } });
+    return res.status(200).json({ ok: true, ignored: ev.type });
+  }
+
   try {
-    const supabase = await getSupabaseAdmin();
-    // Match by email first (Whop's payload carries data.user.email, not a
-    // Discord ID), then fall back to Discord ID for any legacy/custom payloads.
-    const user =
-      (await findUserByEmail(supabase, event.email)) ||
-      (await findUserByDiscordId(supabase, event.discordId));
-
-    // Log first (always), then attempt the profile update
-    await logEvent(supabase, {
-      userId: user?.id || null,
-      eventType: event.type,
-      payload,
-    });
-
-    const result = await applyEventToProfile(supabase, {
-      user,
-      eventType: event.type,
-      productId: event.productId,
-      membershipId: event.membershipId,
-      periodEnd: event.periodEnd,
-    });
-
-    return res.status(200).json({ ok: true, ...result });
+    const out = await applyWhopEvent(supabase, ev);
+    await finishDelivery(supabase, ev, { status: out.status, userId: out.userId || null, result: out.result });
+    if (out.status === 'processed' && out.result.newAccess && ev.resource === 'membership') {
+      await postNewSubscriberNotice({ tier: out.result.tier, status: ev.membership?.status });
+    }
+    return res.status(200).json({ ok: true, status: out.status, ...out.result });
   } catch (err) {
-    console.error('[whop-webhook] Handler error:', err);
-    // Return 500 so Whop retries — transient errors should not be lost
+    console.error('[whop-webhook] processing failed:', err && err.message);
+    await finishDelivery(supabase, ev, { status: 'error', error: String(err && err.message || err) }).catch(() => {});
     return res.status(500).json({ error: 'Processing failed' });
   }
 }
 
-// Export internals for testing
-export const _internals = { WHOP_API_BASE };
+// Kept for older imports.
+export { tierForWhop };
 
-/**
- * Vercel function config: disable automatic body parsing so we can read
- * the raw request body for HMAC signature verification.
- *
- * Without this, Vercel parses JSON before our handler runs, consuming the
- * stream. We can re-stringify req.body but that may not produce byte-identical
- * output to what Whop signed (different key order, whitespace), causing
- * signature verification to fail.
- */
-export const config = {
-  api: {
-    bodyParser: false,
-  },
-};
+// Raw body is needed for the signature check.
+export const config = { api: { bodyParser: false } };

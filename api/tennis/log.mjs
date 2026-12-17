@@ -1,3 +1,4 @@
+import { paywall } from '../_lib/paywall.js';
 // api/tennis/log.mjs — persist a graded line snapshot so every match you grade becomes a data point.
 //
 // POST { matchId, playerA, playerB, surface, tour, startTime, props:[{market,line,prob,mean,lean}] }
@@ -45,6 +46,10 @@ export default async function handler(req, res) {
     }
 
     if (req.method !== 'POST') { res.status(405).json({ ok: false, error: 'POST or GET' }); return; }
+    // Writes go to the shared Supabase log with the service key, so only signed-in
+    // Pro users (the people who can see Tennis at all) may write.
+    const gate = await paywall(req, res, 'tennis');
+    if (gate.done) return;
 
     // Vercel usually parses JSON; fall back to manual read if not.
     let body = req.body;

@@ -1,747 +1,389 @@
-// Tests for api/webhooks/whop.js
+// test/whop-webhook.test.js
 //
-// Covers: signature verification, event parsing, product → tier mapping,
-// user matching, profile updates, audit logging, error handling.
+// Whop payment automation: signature checks, every lifecycle event, repeats,
+// out-of-order deliveries, unmatched buyers + login reconcile.
+// Run: node test/whop-webhook.test.js
 
 import assert from 'assert';
-import crypto from 'crypto';
+import { createMockSupabase, makeRes, harness } from './helpers/mockSupabase.js';
 
-// Set env vars BEFORE module imports
-process.env.WHOP_WEBHOOK_SECRET = 'whsec_test_secret_value';
+const SECRET = 'ws_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+process.env.WHOP_WEBHOOK_SECRET = SECRET;
 process.env.WHOP_PRO_PRODUCT_ID = 'prod_lmpUuEximUX8d';
 process.env.WHOP_MEMBER_PRODUCT_ID = 'prod_zcXCHFY02Q5pf';
 process.env.SUPABASE_URL = 'https://test.supabase.co';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'test_service_role_key';
+delete process.env.WHOP_API_KEY;
+delete process.env.WHOP_DISCORD_NOTIFY;
 
-const {
-  verifySignature,
-  verifyStandardWebhookSignature,
-  tierForProduct,
-  findUserByDiscordId,
-  logEvent,
-  applyEventToProfile,
-  parseEvent,
-  default: handler,
-} = await import('../api/webhooks/whop.js');
-
+const whop = await import('../api/_lib/whop.js');
+const { default: handler, applyWhopEvent } = await import('../api/webhooks/whop.js');
+const { reconcileEntitlement } = await import('../api/_lib/reconcile-entitlement.js');
 const { _setAdminClientForTesting } = await import('../api/_lib/supabase-admin.js');
+const { computeAccess } = await import('../api/_lib/entitlements.js');
 
-let passed = 0, failed = 0;
-const allTests = [];
-function test(name, fn) { allTests.push({ name, fn }); }
-function suite(name) { allTests.push({ name, isSuite: true }); }
+const { test, suite, run } = harness();
+const PRO = 'prod_lmpUuEximUX8d', MEMBER = 'prod_zcXCHFY02Q5pf';
+const FUTURE = new Date(Date.now() + 20 * 864e5).toISOString();
+const PAST = new Date(Date.now() - 2 * 864e5).toISOString();
 
-async function runAll() {
-  for (const t of allTests) {
-    if (t.isSuite) {
-      console.log(`\n${t.name}`);
-      continue;
-    }
-    try {
-      await t.fn();
-      console.log(`  PASS  ${t.name}`);
-      passed++;
-    } catch (e) {
-      console.log(`  FAIL  ${t.name}`);
-      console.log(`        ${e.message}`);
-      failed++;
-    }
-  }
-  console.log(`\n${passed} passed, ${failed} failed`);
-  process.exit(failed === 0 ? 0 : 1);
-}
-
-// =============================================================
-// SIGNATURE VERIFICATION
-// =============================================================
-
-suite('verifySignature');
-
-test('valid signature returns true', () => {
-  const body = '{"type":"membership_activated"}';
-  const sig = crypto.createHmac('sha256', 'whsec_test_secret_value').update(body).digest('hex');
-  assert.strictEqual(verifySignature(body, sig), true);
-});
-
-test('wrong signature returns false', () => {
-  assert.strictEqual(verifySignature('{"x":1}', 'wrong_sig'), false);
-});
-
-test('null body returns false', () => {
-  assert.strictEqual(verifySignature(null, 'sig'), false);
-});
-
-test('null signature returns false', () => {
-  assert.strictEqual(verifySignature('body', null), false);
-});
-
-test('different-length strings return false safely', () => {
-  assert.strictEqual(verifySignature('body', 'short'), false);
-});
-
-test('tampered body produces wrong signature', () => {
-  const original = '{"type":"membership_activated"}';
-  const sig = crypto.createHmac('sha256', 'whsec_test_secret_value').update(original).digest('hex');
-  const tampered = '{"type":"membership_deactivated"}';
-  assert.strictEqual(verifySignature(tampered, sig), false);
-});
-
-// ===========================================================
-// STANDARD WEBHOOKS SIGNATURE (Whop's actual format)
-// ===========================================================
-
-suite('verifyStandardWebhookSignature (Whop production format)');
-
-// Helper to compute a valid Standard Webhooks signature for testing.
-// secretWithPrefix is the full secret like "whsec_abc123..."
-function signStandardWebhook(id, timestamp, body, secretWithPrefix) {
-  const keyB64 = secretWithPrefix.startsWith('whsec_')
-    ? secretWithPrefix.slice('whsec_'.length)
-    : secretWithPrefix;
-  const keyBytes = Buffer.from(keyB64, 'base64');
-  const signedPayload = `${id}.${timestamp}.${body}`;
-  const sig = crypto.createHmac('sha256', keyBytes).update(signedPayload).digest('base64');
-  return `v1,${sig}`;
-}
-
-test('valid Standard Webhooks signature returns true', () => {
-  // Use a properly base64-encoded test secret so the whsec_ decode works
-  const testKey = Buffer.from('test-secret-key-bytes').toString('base64');
-  const testSecret = `whsec_${testKey}`;
-  process.env.WHOP_WEBHOOK_SECRET = testSecret;
-
-  const id = 'msg_abc123';
-  const timestamp = '1717024646';
-  const body = '{"type":"membership_activated","data":{}}';
-  const sig = signStandardWebhook(id, timestamp, body, testSecret);
-
-  const result = verifyStandardWebhookSignature(body, {
-    'webhook-id': id,
-    'webhook-timestamp': timestamp,
-    'webhook-signature': sig,
-  });
-  assert.strictEqual(result, true);
-
-  // Restore for other tests
-  process.env.WHOP_WEBHOOK_SECRET = 'whsec_test_secret_value';
-});
-
-test('wrong signature returns false', () => {
-  const testKey = Buffer.from('test-secret-key-bytes').toString('base64');
-  process.env.WHOP_WEBHOOK_SECRET = `whsec_${testKey}`;
-
-  const result = verifyStandardWebhookSignature('{"x":1}', {
-    'webhook-id': 'msg_x',
-    'webhook-timestamp': '12345',
-    'webhook-signature': 'v1,wrongbase64sig==',
-  });
-  assert.strictEqual(result, false);
-  process.env.WHOP_WEBHOOK_SECRET = 'whsec_test_secret_value';
-});
-
-test('missing webhook-id returns false', () => {
-  const result = verifyStandardWebhookSignature('{"x":1}', {
-    'webhook-timestamp': '12345',
-    'webhook-signature': 'v1,abc',
-  });
-  assert.strictEqual(result, false);
-});
-
-test('missing webhook-timestamp returns false', () => {
-  const result = verifyStandardWebhookSignature('{"x":1}', {
-    'webhook-id': 'msg_x',
-    'webhook-signature': 'v1,abc',
-  });
-  assert.strictEqual(result, false);
-});
-
-test('missing webhook-signature returns false', () => {
-  const result = verifyStandardWebhookSignature('{"x":1}', {
-    'webhook-id': 'msg_x',
-    'webhook-timestamp': '12345',
-  });
-  assert.strictEqual(result, false);
-});
-
-test('tampered body fails verification', () => {
-  const testKey = Buffer.from('test-secret-key-bytes').toString('base64');
-  const testSecret = `whsec_${testKey}`;
-  process.env.WHOP_WEBHOOK_SECRET = testSecret;
-
-  const original = '{"type":"membership_activated"}';
-  const tampered = '{"type":"membership_deactivated"}';
-  const sig = signStandardWebhook('msg_x', '12345', original, testSecret);
-
-  const result = verifyStandardWebhookSignature(tampered, {
-    'webhook-id': 'msg_x',
-    'webhook-timestamp': '12345',
-    'webhook-signature': sig,
-  });
-  assert.strictEqual(result, false);
-  process.env.WHOP_WEBHOOK_SECRET = 'whsec_test_secret_value';
-});
-
-test('handles multiple signatures separated by spaces', () => {
-  const testKey = Buffer.from('test-secret-key-bytes').toString('base64');
-  const testSecret = `whsec_${testKey}`;
-  process.env.WHOP_WEBHOOK_SECRET = testSecret;
-
-  const body = '{"x":1}';
-  const sig = signStandardWebhook('msg_x', '12345', body, testSecret);
-  // Format: first one is fake/old, second is valid
-  const headerValue = `v1,fakeoldsig== ${sig}`;
-
-  const result = verifyStandardWebhookSignature(body, {
-    'webhook-id': 'msg_x',
-    'webhook-timestamp': '12345',
-    'webhook-signature': headerValue,
-  });
-  assert.strictEqual(result, true);
-  process.env.WHOP_WEBHOOK_SECRET = 'whsec_test_secret_value';
-});
-
-// =============================================================
-// PRODUCT → TIER MAPPING
-// =============================================================
-
-suite('tierForProduct');
-
-test('Pro product maps to pro tier', () => {
-  assert.strictEqual(tierForProduct('prod_lmpUuEximUX8d'), 'pro');
-});
-
-test('Member product maps to free tier (no tool access)', () => {
-  assert.strictEqual(tierForProduct('prod_zcXCHFY02Q5pf'), 'free');
-});
-
-test('unknown product returns null', () => {
-  assert.strictEqual(tierForProduct('prod_unknown_xyz'), null);
-});
-
-test('null product returns null', () => {
-  assert.strictEqual(tierForProduct(null), null);
-});
-
-test('empty product returns null', () => {
-  assert.strictEqual(tierForProduct(''), null);
-});
-
-// =============================================================
-// EVENT PARSING
-// =============================================================
-
-suite('parseEvent');
-
-test('standard Whop activation payload', () => {
-  const result = parseEvent({
-    type: 'membership_activated',
-    data: {
-      id: 'mem_abc123',
-      product_id: 'prod_lmpUuEximUX8d',
-      expires_at: '2026-06-30T00:00:00Z',
-      user: { discord_id: '111222333' }
-    }
-  });
-  assert.strictEqual(result.type, 'membership_activated');
-  assert.strictEqual(result.discordId, '111222333');
-  assert.strictEqual(result.productId, 'prod_lmpUuEximUX8d');
-  assert.strictEqual(result.membershipId, 'mem_abc123');
-  assert.strictEqual(result.periodEnd, '2026-06-30T00:00:00Z');
-});
-
-test('alternate field names: action, membership_id, discord_user_id', () => {
-  const result = parseEvent({
-    action: 'membership_deactivated',
-    data: {
-      membership_id: 'mem_xyz',
-      product: { id: 'prod_zcXCHFY02Q5pf' },
-      discord_user_id: '999888777',
-      period_end: '2026-07-01T00:00:00Z'
-    }
-  });
-  assert.strictEqual(result.type, 'membership_deactivated');
-  assert.strictEqual(result.discordId, '999888777');
-  assert.strictEqual(result.productId, 'prod_zcXCHFY02Q5pf');
-  assert.strictEqual(result.membershipId, 'mem_xyz');
-});
-
-test('null payload returns null', () => {
-  assert.strictEqual(parseEvent(null), null);
-});
-
-test('payload without type returns null', () => {
-  assert.strictEqual(parseEvent({ data: { id: 'x' } }), null);
-});
-
-test('handles nested discord_user.id', () => {
-  const result = parseEvent({
-    type: 'membership_activated',
-    data: {
-      id: 'mem_1',
-      discord_user: { id: '12345' }
-    }
-  });
-  assert.strictEqual(result.discordId, '12345');
-});
-
-// =============================================================
-// FIND USER BY DISCORD ID — mock Supabase admin
-// =============================================================
-
-function makeSupabaseMock(options = {}) {
-  const {
-    users = [],
-    profileUpdateResult = { error: null },
-    insertResult = { error: null },
-  } = options;
-  let updateCalls = [];
-  let insertCalls = [];
-  let listUsersCalls = 0;
-
+let seq = 0;
+function delivery(type, data, { id, ts, secret = SECRET, timestamp } = {}) {
+  const webhookId = id || 'msg_test_' + (++seq);
+  const t = ts || Math.floor(Date.now() / 1000);
+  const body = JSON.stringify({ id: webhookId, type, api_version: 'v1', timestamp: timestamp || new Date(t * 1000).toISOString(), data });
   return {
-    auth: {
-      admin: {
-        async listUsers({ page, perPage }) {
-          listUsersCalls++;
-          // Single-page mock: return all users on page 1, empty on page 2+
-          if (page === 1) return { data: { users }, error: null };
-          return { data: { users: [] }, error: null };
-        }
-      }
+    method: 'POST',
+    rawBody: body,
+    headers: {
+      'content-type': 'application/json',
+      'webhook-id': webhookId,
+      'webhook-timestamp': String(t),
+      'webhook-signature': whop.signWhopPayload(body, { id: webhookId, timestamp: t, secret }),
     },
-    from(table) {
-      return {
-        update(values) {
-          updateCalls.push({ table, values });
-          return {
-            eq(_col, _val) {
-              return Promise.resolve(profileUpdateResult);
-            }
-          };
-        },
-        insert(values) {
-          insertCalls.push({ table, values });
-          return Promise.resolve(insertResult);
-        }
-      };
+  };
+}
+function membership(over = {}) {
+  return { id: 'mem_1', status: 'active', product: { id: PRO }, user: { id: 'user_w1', email: 'buyer@example.com' },
+    renewal_period_end: FUTURE, cancel_at_period_end: false, ...over };
+}
+function setup(opts = {}) {
+  const sb = createMockSupabase({
+    tables: {
+      profiles: [{ id: 'u1', email: 'buyer@example.com', tier: 'free', subscription_source: null, subscription_id: null, subscription_status: null, ...(opts.profile || {}) }],
+      whop_webhook_events: [], subscription_events: [],
+      ...(opts.tables || {}),
     },
-    _peek() {
-      return { updateCalls, insertCalls, listUsersCalls };
-    }
-  };
+    users: [{ id: 'u1', email: 'buyer@example.com', token: 'tok_u1', identities: [{ provider: 'discord', id: 'd111' }] }, ...(opts.users || [])],
+    missingTables: opts.missingTables || [],
+    allowedTiers: opts.allowedTiers,
+  });
+  _setAdminClientForTesting(sb);
+  return sb;
 }
+async function send(req) { const res = makeRes(); await handler(req, res); return res; }
+const profile = (sb, id = 'u1') => sb.db.profiles.find(p => p.id === id);
 
-suite('findUserByDiscordId');
+// ---------------------------------------------------------------------------
+suite('Signature verification (Standard Webhooks, Whop ws_ secret)');
 
-test('finds user by user_metadata.provider_id', async () => {
-  const mock = makeSupabaseMock({
-    users: [
-      { id: 'uuid-1', user_metadata: { provider_id: '111' } },
-      { id: 'uuid-2', user_metadata: { provider_id: '222' } },
-    ]
-  });
-  const user = await findUserByDiscordId(mock, '222');
-  assert.ok(user);
-  assert.strictEqual(user.id, 'uuid-2');
+test('matches the worked example in the Whop docs', () => {
+  const body = '{"id":"msg_bQPHmO2eBnHYtWWuxAN9K3Xd","type":"payment.succeeded","api_version":"v1"}';
+  const r = whop.verifyWhopSignature(body, {
+    'webhook-id': 'msg_bQPHmO2eBnHYtWWuxAN9K3Xd', 'webhook-timestamp': '1786381404',
+    'webhook-signature': 'v1,046B11XXOpx7zrQSTM+XYW8FwYZ+NqHCuvMDAF5Wr/A=',
+  }, SECRET, { toleranceSec: null });
+  assert.deepStrictEqual(r, { ok: true });
 });
 
-test('finds user by raw_user_meta_data.sub', async () => {
-  const mock = makeSupabaseMock({
-    users: [
-      { id: 'uuid-x', raw_user_meta_data: { sub: '333' } }
-    ]
-  });
-  const user = await findUserByDiscordId(mock, '333');
-  assert.ok(user);
-  assert.strictEqual(user.id, 'uuid-x');
+test('legacy whsec_ (base64) secrets still verify', () => {
+  const secret = 'whsec_' + Buffer.from('legacy-key-bytes').toString('base64');
+  const body = '{"a":1}'; const ts = Math.floor(Date.now() / 1000);
+  const sig = whop.signWhopPayload(body, { id: 'msg_x', timestamp: ts, secret });
+  assert.ok(whop.verifyWhopSignature(body, { 'webhook-id': 'msg_x', 'webhook-timestamp': String(ts), 'webhook-signature': sig }, secret).ok);
 });
 
-test('finds user by identities[].id when provider is discord', async () => {
-  const mock = makeSupabaseMock({
-    users: [
-      {
-        id: 'uuid-id',
-        user_metadata: {},
-        identities: [{ provider: 'discord', id: '444' }]
-      }
-    ]
-  });
-  const user = await findUserByDiscordId(mock, '444');
-  assert.ok(user);
-  assert.strictEqual(user.id, 'uuid-id');
+test('wrong signature, tampered body, missing headers and stale timestamps are rejected', () => {
+  const d = delivery('membership.activated', membership());
+  assert.strictEqual(whop.verifyWhopSignature(d.rawBody, { ...d.headers, 'webhook-signature': 'v1,AAAA' }, SECRET).reason, 'mismatch');
+  assert.strictEqual(whop.verifyWhopSignature(d.rawBody.replace('mem_1', 'mem_2'), d.headers, SECRET).reason, 'mismatch');
+  assert.strictEqual(whop.verifyWhopSignature(d.rawBody, { 'webhook-id': 'x' }, SECRET).reason, 'missing_headers');
+  const old = delivery('membership.activated', membership(), { ts: Math.floor(Date.now() / 1000) - 600 });
+  assert.strictEqual(whop.verifyWhopSignature(old.rawBody, old.headers, SECRET).reason, 'timestamp_out_of_range');
+  assert.strictEqual(whop.verifyWhopSignature(d.rawBody, d.headers, '').reason, 'no_secret');
 });
 
-test('returns null when no user matches', async () => {
-  const mock = makeSupabaseMock({
-    users: [{ id: 'u', user_metadata: { provider_id: 'other' } }]
-  });
-  const user = await findUserByDiscordId(mock, 'nonexistent');
-  assert.strictEqual(user, null);
+test('one valid signature among several is accepted', () => {
+  const d = delivery('membership.activated', membership());
+  const h = { ...d.headers, 'webhook-signature': 'v1,bm9wZQ== ' + d.headers['webhook-signature'] };
+  assert.ok(whop.verifyWhopSignature(d.rawBody, h, SECRET).ok);
 });
 
-test('returns null for empty discord ID', async () => {
-  const mock = makeSupabaseMock();
-  const user = await findUserByDiscordId(mock, '');
-  assert.strictEqual(user, null);
+test('handler: 401 on bad signature, nothing written', async () => {
+  const sb = setup();
+  const d = delivery('membership.activated', membership());
+  d.headers['webhook-signature'] = 'v1,' + Buffer.from('x'.repeat(32)).toString('base64');
+  const res = await send(d);
+  assert.strictEqual(res.statusCode, 401);
+  assert.strictEqual(sb.calls.length, 0);
 });
 
-test('handles numeric Discord ID by string-comparing', async () => {
-  const mock = makeSupabaseMock({
-    users: [{ id: 'u', user_metadata: { provider_id: 12345 } }]  // stored as number
-  });
-  const user = await findUserByDiscordId(mock, '12345');  // queried as string
-  assert.ok(user);
+test('handler: refuses everything (503) when WHOP_WEBHOOK_SECRET is missing', async () => {
+  setup();
+  delete process.env.WHOP_WEBHOOK_SECRET;
+  try {
+    const res = await send(delivery('membership.activated', membership()));
+    assert.strictEqual(res.statusCode, 503);
+  } finally { process.env.WHOP_WEBHOOK_SECRET = SECRET; }
 });
 
-// =============================================================
-// APPLY EVENT TO PROFILE
-// =============================================================
-
-suite('applyEventToProfile');
-
-test('membership_activated for Pro product sets tier=pro', async () => {
-  const mock = makeSupabaseMock();
-  const result = await applyEventToProfile(mock, {
-    user: { id: 'user-uuid-1' },
-    eventType: 'membership_activated',
-    productId: 'prod_lmpUuEximUX8d',
-    membershipId: 'mem_123',
-    periodEnd: '2026-07-01T00:00:00Z',
-  });
-  assert.strictEqual(result.applied, true);
-  assert.strictEqual(result.tier, 'pro');
-  const { updateCalls } = mock._peek();
-  assert.strictEqual(updateCalls.length, 1);
-  assert.strictEqual(updateCalls[0].values.tier, 'pro');
-  assert.strictEqual(updateCalls[0].values.subscription_status, 'active');
-  assert.strictEqual(updateCalls[0].values.subscription_source, 'whop');
-  assert.strictEqual(updateCalls[0].values.subscription_id, 'mem_123');
-});
-
-test('membership_activated for Member product sets tier=free (NO tool access)', async () => {
-  const mock = makeSupabaseMock();
-  const result = await applyEventToProfile(mock, {
-    user: { id: 'user-uuid-2' },
-    eventType: 'membership_activated',
-    productId: 'prod_zcXCHFY02Q5pf',
-    membershipId: 'mem_456',
-    periodEnd: '2026-07-01T00:00:00Z',
-  });
-  assert.strictEqual(result.applied, true);
-  assert.strictEqual(result.tier, 'free');
-  const { updateCalls } = mock._peek();
-  assert.strictEqual(updateCalls[0].values.tier, 'free');
-  // Still records the subscription, just doesn't grant tool access
-  assert.strictEqual(updateCalls[0].values.subscription_status, 'active');
-  assert.strictEqual(updateCalls[0].values.subscription_id, 'mem_456');
-});
-
-test('membership_activated for unknown product does not update profile', async () => {
-  const mock = makeSupabaseMock();
-  const result = await applyEventToProfile(mock, {
-    user: { id: 'u' },
-    eventType: 'membership_activated',
-    productId: 'prod_unknown',
-    membershipId: 'mem_x',
-    periodEnd: null,
-  });
-  assert.strictEqual(result.applied, false);
-  assert.strictEqual(result.reason, 'unknown_product');
-  assert.strictEqual(mock._peek().updateCalls.length, 0);
-});
-
-test('membership_deactivated sets status=canceled, keeps tier intact', async () => {
-  const mock = makeSupabaseMock();
-  const result = await applyEventToProfile(mock, {
-    user: { id: 'user-uuid' },
-    eventType: 'membership_deactivated',
-    productId: 'prod_lmpUuEximUX8d',
-    membershipId: 'mem_canc',
-  });
-  assert.strictEqual(result.applied, true);
-  const { updateCalls } = mock._peek();
-  assert.strictEqual(updateCalls[0].values.subscription_status, 'canceled');
-  // Critically, tier should NOT be in the update (so user keeps access until period_end)
-  assert.strictEqual(updateCalls[0].values.tier, undefined);
-});
-
-test('no user → no profile update, returns reason', async () => {
-  const mock = makeSupabaseMock();
-  const result = await applyEventToProfile(mock, {
-    user: null,
-    eventType: 'membership_activated',
-    productId: 'prod_lmpUuEximUX8d',
-  });
-  assert.strictEqual(result.applied, false);
-  assert.strictEqual(result.reason, 'no_user_match');
-});
-
-test('database error returns applied=false with db_error reason', async () => {
-  const mock = makeSupabaseMock({
-    profileUpdateResult: { error: { message: 'connection lost' } }
-  });
-  const result = await applyEventToProfile(mock, {
-    user: { id: 'u' },
-    eventType: 'membership_activated',
-    productId: 'prod_lmpUuEximUX8d',
-  });
-  assert.strictEqual(result.applied, false);
-  assert.strictEqual(result.reason, 'db_error');
-});
-
-test('unhandled event type returns reason', async () => {
-  const mock = makeSupabaseMock();
-  const result = await applyEventToProfile(mock, {
-    user: { id: 'u' },
-    eventType: 'some.other.event',
-  });
-  assert.strictEqual(result.applied, false);
-  assert.strictEqual(result.reason, 'unhandled_event_type');
-});
-
-test('membership.activated (dot format) is accepted same as underscore format', async () => {
-  const mock = makeSupabaseMock();
-  const result = await applyEventToProfile(mock, {
-    user: { id: 'uuid-dot' },
-    eventType: 'membership.activated',  // Whop's actual format
-    productId: 'prod_lmpUuEximUX8d',
-    membershipId: 'mem_dot',
-  });
-  assert.strictEqual(result.applied, true);
-  assert.strictEqual(result.tier, 'pro');
-});
-
-test('membership.deactivated (dot format) is accepted same as underscore format', async () => {
-  const mock = makeSupabaseMock();
-  const result = await applyEventToProfile(mock, {
-    user: { id: 'uuid-dot' },
-    eventType: 'membership.deactivated',
-    productId: 'prod_lmpUuEximUX8d',
-  });
-  assert.strictEqual(result.applied, true);
-  const { updateCalls } = mock._peek();
-  assert.strictEqual(updateCalls[0].values.subscription_status, 'canceled');
-});
-
-// =============================================================
-// LOG EVENT
-// =============================================================
-
-suite('logEvent');
-
-test('inserts row in subscription_events with source=whop', async () => {
-  const mock = makeSupabaseMock();
-  await logEvent(mock, {
-    userId: 'u1',
-    eventType: 'membership_activated',
-    payload: { type: 'membership_activated', data: {} },
-  });
-  const { insertCalls } = mock._peek();
-  assert.strictEqual(insertCalls.length, 1);
-  assert.strictEqual(insertCalls[0].table, 'subscription_events');
-  assert.strictEqual(insertCalls[0].values.source, 'whop');
-  assert.strictEqual(insertCalls[0].values.event_type, 'membership_activated');
-  assert.strictEqual(insertCalls[0].values.user_id, 'u1');
-});
-
-test('logs even when userId is null', async () => {
-  const mock = makeSupabaseMock();
-  await logEvent(mock, {
-    userId: null,
-    eventType: 'unknown',
-    payload: {},
-  });
-  const { insertCalls } = mock._peek();
-  assert.strictEqual(insertCalls[0].values.user_id, null);
-});
-
-test('logEvent does not throw on DB insert failure (just warns)', async () => {
-  const mock = makeSupabaseMock({
-    insertResult: { error: { message: 'insert failed' } }
-  });
-  // Should not throw
-  await logEvent(mock, {
-    userId: 'u',
-    eventType: 'e',
-    payload: {},
-  });
-  // Reached this point = test passed
-});
-
-// =============================================================
-// FULL HANDLER (end-to-end with mocks)
-// =============================================================
-
-suite('handler (full request flow)');
-
-function makeReq({ body, headers = {}, method = 'POST' }) {
-  const bodyStr = typeof body === 'string' ? body : JSON.stringify(body);
-  return {
-    method,
-    body: typeof body === 'string' ? body : body,
-    rawBody: bodyStr,
-    headers,
-  };
-}
-function makeRes() {
-  const res = {
-    statusCode: 200,
-    headers: {},
-    body: null,
-    headersSent: false,
-    setHeader(k, v) { this.headers[k] = v; },
-    status(c) { this.statusCode = c; return this; },
-    json(b) { this.body = b; this.headersSent = true; return this; },
-    end() { this.headersSent = true; }
-  };
-  return res;
-}
-
-function signBody(body) {
-  const str = typeof body === 'string' ? body : JSON.stringify(body);
-  return crypto.createHmac('sha256', 'whsec_test_secret_value').update(str).digest('hex');
-}
-
-test('rejects non-POST', async () => {
-  const req = makeReq({ body: {}, method: 'GET' });
-  const res = makeRes();
-  await handler(req, res);
+test('handler: 405 for GET', async () => {
+  const res = makeRes(); await handler({ method: 'GET', headers: {} }, res);
   assert.strictEqual(res.statusCode, 405);
 });
 
-test('rejects invalid signature', async () => {
-  const req = makeReq({
-    body: { type: 'membership_activated' },
-    headers: { 'x-whop-signature': 'invalid_sig' }
-  });
-  const res = makeRes();
-  await handler(req, res);
-  assert.strictEqual(res.statusCode, 401);
+// ---------------------------------------------------------------------------
+suite('Product -> tier');
+
+test('Pro and Member products map to pro/member; plan id lists work; unknown is null', () => {
+  assert.strictEqual(whop.tierForWhop({ productId: PRO }), 'pro');
+  assert.strictEqual(whop.tierForWhop({ productId: MEMBER }), 'member');
+  const env = { WHOP_MEMBER_PLAN_IDS: 'plan_month, plan_week', WHOP_PRO_PRODUCT_ID: PRO };
+  assert.strictEqual(whop.tierForWhop({ planId: 'plan_week' }, env), 'member');
+  assert.strictEqual(whop.tierForWhop({ productId: 'prod_other' }), null);
 });
 
-test('valid Pro activation updates profile via mocked admin client', async () => {
-  const mock = makeSupabaseMock({
-    users: [{ id: 'uuid-pro', user_metadata: { provider_id: '777' } }]
-  });
-  _setAdminClientForTesting(mock);
+// ---------------------------------------------------------------------------
+suite('Lifecycle events end to end (handler + mocked Supabase)');
 
-  const body = {
-    type: 'membership_activated',
-    data: {
-      id: 'mem_pro_123',
-      product_id: 'prod_lmpUuEximUX8d',
-      expires_at: '2026-07-30T00:00:00Z',
-      user: { discord_id: '777' }
-    }
-  };
-  const req = makeReq({ body, headers: { 'x-whop-signature': signBody(body) } });
-  const res = makeRes();
-  await handler(req, res);
-
+test('trial start on Member -> tier member, status trialing', async () => {
+  const sb = setup();
+  const res = await send(delivery('membership.activated', membership({ status: 'trialing', product: { id: MEMBER } })));
   assert.strictEqual(res.statusCode, 200);
-  assert.strictEqual(res.body.ok, true);
-  assert.strictEqual(res.body.tier, 'pro');
-
-  const { updateCalls, insertCalls } = mock._peek();
-  assert.strictEqual(updateCalls.length, 1);
-  assert.strictEqual(updateCalls[0].values.tier, 'pro');
-  assert.strictEqual(insertCalls.length, 1);  // audit row inserted
-
-  _setAdminClientForTesting(null);
+  const p = profile(sb);
+  assert.strictEqual(p.tier, 'member');
+  assert.strictEqual(p.subscription_status, 'trialing');
+  assert.strictEqual(p.subscription_id, 'mem_1');
+  assert.strictEqual(computeAccess(p).tier, 'member');
+  assert.strictEqual(sb.db.whop_webhook_events[0].status, 'processed');
 });
 
-test('Member activation results in tier=free (no tool access)', async () => {
-  const mock = makeSupabaseMock({
-    users: [{ id: 'uuid-mem', user_metadata: { provider_id: '888' } }]
-  });
-  _setAdminClientForTesting(mock);
+test('Pro purchase -> tier pro with paid-through date', async () => {
+  const sb = setup();
+  await send(delivery('membership.activated', membership()));
+  assert.strictEqual(profile(sb).tier, 'pro');
+  assert.strictEqual(profile(sb).subscription_period_end, FUTURE);
+});
 
-  const body = {
-    type: 'membership_activated',
-    data: {
-      id: 'mem_456',
-      product_id: 'prod_zcXCHFY02Q5pf',
-      expires_at: '2026-07-30T00:00:00Z',
-      user: { discord_id: '888' }
-    }
-  };
-  const req = makeReq({ body, headers: { 'x-whop-signature': signBody(body) } });
-  const res = makeRes();
-  await handler(req, res);
+test('repeat delivery of the same webhook-id is a no-op', async () => {
+  const sb = setup();
+  const d = delivery('membership.activated', membership(), { id: 'msg_dup' });
+  await send(d);
+  const updatesAfterFirst = sb.calls.filter(c => c.table === 'profiles' && c.op === 'update').length;
+  profile(sb).tier = 'free'; // if the repeat were processed it would set pro again
+  const res2 = await send(d);
+  assert.strictEqual(res2.statusCode, 200);
+  assert.strictEqual(res2.body.duplicate, true);
+  assert.strictEqual(sb.calls.filter(c => c.table === 'profiles' && c.op === 'update').length, updatesAfterFirst);
+  assert.strictEqual(profile(sb).tier, 'free');
+});
 
+test('a delivery that crashed half-way is retried, not skipped', async () => {
+  const sb = setup({ tables: { whop_webhook_events: [{ webhook_id: 'msg_retry', status: 'error' }] } });
+  const res = await send(delivery('membership.activated', membership(), { id: 'msg_retry' }));
   assert.strictEqual(res.statusCode, 200);
-  const { updateCalls } = mock._peek();
-  assert.strictEqual(updateCalls[0].values.tier, 'free');
-  _setAdminClientForTesting(null);
+  assert.strictEqual(profile(sb).tier, 'pro');
 });
 
-test('cancellation sets status=canceled without changing tier', async () => {
-  const mock = makeSupabaseMock({
-    users: [{ id: 'uuid-canc', user_metadata: { provider_id: '999' } }]
-  });
-  _setAdminClientForTesting(mock);
+test('renewal (payment.succeeded without product) keeps tier, sets active', async () => {
+  const sb = setup({ profile: { tier: 'member', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'past_due' } });
+  await send(delivery('payment.succeeded', { id: 'pay_1', membership_id: 'mem_1', user: { email: 'buyer@example.com' } }));
+  assert.strictEqual(profile(sb).tier, 'member');
+  assert.strictEqual(profile(sb).subscription_status, 'active');
+});
 
-  const body = {
-    type: 'membership_deactivated',
-    data: {
-      id: 'mem_c',
-      product_id: 'prod_lmpUuEximUX8d',
-      user: { discord_id: '999' }
-    }
-  };
-  const req = makeReq({ body, headers: { 'x-whop-signature': signBody(body) } });
-  const res = makeRes();
-  await handler(req, res);
+test('cancel at period end -> flag saved, access kept until the paid-through date', async () => {
+  const sb = setup({ profile: { tier: 'pro', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'active' } });
+  await send(delivery('membership.cancel_at_period_end_changed', membership({ cancel_at_period_end: true })));
+  assert.strictEqual(profile(sb).cancel_at_period_end, true);
+  assert.strictEqual(computeAccess(profile(sb)).tier, 'pro');
+});
 
+test('expiry (membership.deactivated) -> free', async () => {
+  const sb = setup({ profile: { tier: 'pro', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'active' } });
+  await send(delivery('membership.deactivated', membership({ status: 'expired' })));
+  assert.strictEqual(profile(sb).tier, 'free');
+  assert.strictEqual(computeAccess(profile(sb)).tier, 'free');
+});
+
+test('legacy underscore event names still work', async () => {
+  const sb = setup({ profile: { tier: 'pro', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'active' } });
+  await send(delivery('membership_deactivated', membership({ status: undefined })));
+  assert.strictEqual(profile(sb).tier, 'free');
+  assert.strictEqual(profile(sb).subscription_status, 'expired');
+});
+
+test('payment failed -> past_due, access kept during the grace window', async () => {
+  const sb = setup({ profile: { tier: 'pro', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'active', subscription_period_end: new Date().toISOString() } });
+  await send(delivery('payment.failed', { id: 'pay_2', membership_id: 'mem_1' }));
+  assert.strictEqual(profile(sb).subscription_status, 'past_due');
+  assert.strictEqual(computeAccess(profile(sb)).tier, 'pro');
+  assert.strictEqual(computeAccess(profile(sb), { now: Date.now() + 5 * 864e5 }).tier, 'free');
+});
+
+test('refund -> access revoked immediately', async () => {
+  const sb = setup({ profile: { tier: 'pro', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'active', subscription_period_end: FUTURE } });
+  await send(delivery('refund.created', { id: 'rf_1', status: 'succeeded', payment: { id: 'pay_1', membership_id: 'mem_1' } }));
+  assert.strictEqual(profile(sb).tier, 'free');
+  assert.strictEqual(profile(sb).subscription_status, 'refunded');
+});
+
+test('chargeback (dispute.created) -> access revoked', async () => {
+  const sb = setup({ profile: { tier: 'member', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'active' } });
+  await send(delivery('dispute.created', { id: 'dp_1', payment: { id: 'pay_1', membership_id: 'mem_1' } }));
+  assert.strictEqual(profile(sb).subscription_status, 'disputed');
+  assert.strictEqual(computeAccess(profile(sb)).tier, 'free');
+});
+
+test('a Member purchase never downgrades an active Pro on another membership', async () => {
+  const sb = setup({ profile: { tier: 'pro', subscription_source: 'whop', subscription_id: 'mem_pro', subscription_status: 'active' } });
+  const res = await send(delivery('membership.activated', membership({ id: 'mem_m', product: { id: MEMBER } })));
+  assert.strictEqual(res.body.reason, 'kept_higher_tier');
+  assert.strictEqual(profile(sb).tier, 'pro');
+});
+
+test('expiry of a different (old) membership does not revoke the current one', async () => {
+  const sb = setup({ profile: { tier: 'pro', subscription_source: 'whop', subscription_id: 'mem_new', subscription_status: 'active' } });
+  await send(delivery('membership.deactivated', membership({ id: 'mem_old', status: 'expired' })));
+  assert.strictEqual(profile(sb).tier, 'pro');
+});
+
+test('out-of-order: an older event arriving late is skipped', async () => {
+  const sb = setup({ profile: { tier: 'free', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'expired', whop_event_at: new Date().toISOString() } });
+  const res = await send(delivery('membership.activated', membership(), { timestamp: new Date(Date.now() - 3600e3).toISOString() }));
+  assert.strictEqual(res.body.reason, 'stale_event');
+  assert.strictEqual(profile(sb).tier, 'free');
+});
+
+test('with WHOP_API_KEY the current state is read from Whop before writing', async () => {
+  const sb = setup({ profile: { tier: 'free', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'active' } });
+  const seen = [];
+  const fetchImpl = async (url, init) => { seen.push({ url, auth: init.headers.Authorization }); return { ok: true, json: async () => membership({ status: 'expired' }) }; };
+  const ev = whop.parseWhopEvent(JSON.parse(delivery('membership.activated', membership()).rawBody), {});
+  const out = await applyWhopEvent(sb, ev, { env: { ...process.env, WHOP_API_KEY: 'k_test' }, fetchImpl });
+  assert.strictEqual(seen[0].url, 'https://api.whop.com/api/v1/memberships/mem_1');
+  assert.strictEqual(seen[0].auth, 'Bearer k_test');
+  assert.strictEqual(out.result.action, 'revoke');
+  assert.strictEqual(profile(sb).tier, 'free');
+});
+
+test('refund still revokes even though the API says the membership is active', async () => {
+  const sb = setup({ profile: { tier: 'pro', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'active' } });
+  const fetchImpl = async () => ({ ok: true, json: async () => membership({ status: 'active' }) });
+  const ev = whop.parseWhopEvent({ type: 'refund.created', data: { id: 'rf', payment: { id: 'pay', membership_id: 'mem_1' } } }, {});
+  await applyWhopEvent(sb, ev, { env: { ...process.env, WHOP_API_KEY: 'k' }, fetchImpl });
+  assert.strictEqual(profile(sb).tier, 'free');
+});
+
+test('lifetime/manual grants are never touched by Whop events', async () => {
+  const sb = setup({ profile: { tier: 'pro', subscription_source: 'lifetime' } });
+  const res = await send(delivery('membership.deactivated', membership({ status: 'expired' })));
+  assert.strictEqual(res.body.reason, 'manual_grant_protected');
+  assert.strictEqual(profile(sb).tier, 'pro');
+});
+
+test('unknown product is acknowledged but not applied', async () => {
+  const sb = setup();
+  const res = await send(delivery('membership.activated', membership({ product: { id: 'prod_mystery' } })));
   assert.strictEqual(res.statusCode, 200);
-  const { updateCalls } = mock._peek();
-  assert.strictEqual(updateCalls[0].values.subscription_status, 'canceled');
-  assert.strictEqual(updateCalls[0].values.tier, undefined);  // tier preserved
-  _setAdminClientForTesting(null);
+  assert.strictEqual(res.body.reason, 'unknown_product');
+  assert.strictEqual(profile(sb).tier, 'free');
 });
 
-test('unknown event type is acknowledged 200 but logged', async () => {
-  const mock = makeSupabaseMock();
-  _setAdminClientForTesting(mock);
-
-  const body = { type: 'some_other_event', data: { id: 'x' } };
-  const req = makeReq({ body, headers: { 'x-whop-signature': signBody(body) } });
-  const res = makeRes();
-  await handler(req, res);
-
+test('events we do not use are logged and acknowledged (200)', async () => {
+  const sb = setup();
+  const res = await send(delivery('payout.created', { id: 'po_1' }));
   assert.strictEqual(res.statusCode, 200);
-  assert.strictEqual(res.body.ignored, 'some_other_event');
-  const { insertCalls, updateCalls } = mock._peek();
-  assert.strictEqual(insertCalls.length, 1);  // logged
-  assert.strictEqual(updateCalls.length, 0);  // not applied
-  _setAdminClientForTesting(null);
+  assert.strictEqual(res.body.ignored, 'payout.created');
+  assert.strictEqual(sb.db.whop_webhook_events[0].status, 'ignored');
 });
 
-test('event with unmatched Discord ID still logs but no profile update', async () => {
-  const mock = makeSupabaseMock({
-    users: [{ id: 'uuid-other', user_metadata: { provider_id: 'different' } }]
-  });
-  _setAdminClientForTesting(mock);
-
-  const body = {
-    type: 'membership_activated',
-    data: {
-      id: 'mem_z',
-      product_id: 'prod_lmpUuEximUX8d',
-      user: { discord_id: 'unmatched' }
-    }
-  };
-  const req = makeReq({ body, headers: { 'x-whop-signature': signBody(body) } });
-  const res = makeRes();
-  await handler(req, res);
-
+test('before the migration: still processes Pro (no dedupe table, no new columns)', async () => {
+  const sb = setup({ missingTables: ['whop_webhook_events'] });
+  const res = await send(delivery('membership.activated', membership()));
   assert.strictEqual(res.statusCode, 200);
-  assert.strictEqual(res.body.applied, false);
-  assert.strictEqual(res.body.reason, 'no_user_match');
-  const { insertCalls, updateCalls } = mock._peek();
-  assert.strictEqual(insertCalls.length, 1);  // audit log written even with no match
-  assert.strictEqual(updateCalls.length, 0);
-  _setAdminClientForTesting(null);
+  assert.strictEqual(profile(sb).tier, 'pro');
 });
 
-runAll();
+test('before the migration: Member write fails with 500 so Whop retries after it runs', async () => {
+  const sb = setup({ allowedTiers: ['free', 'pro', 'sharp'] });
+  const res = await send(delivery('membership.activated', membership({ product: { id: MEMBER } })));
+  assert.strictEqual(res.statusCode, 500);
+  assert.strictEqual(sb.db.whop_webhook_events[0].status, 'error');
+  assert.match(sb.db.whop_webhook_events[0].error, /20261217_whop_entitlements/);
+});
+
+// ---------------------------------------------------------------------------
+suite('Buyer has not signed in yet -> applied on first sign-in');
+
+test('purchase with no matching account is stored as unmatched', async () => {
+  const sb = setup({ profile: { email: 'someone-else@example.com' } });
+  sb.db.profiles[0].email = 'someone-else@example.com';
+  const res = await send(delivery('membership.activated', membership({ user: { id: 'uw', email: 'NewBuyer@Example.com' }, product: { id: MEMBER } })));
+  assert.strictEqual(res.body.status, 'unmatched');
+  const row = sb.db.whop_webhook_events[0];
+  assert.strictEqual(row.status, 'unmatched');
+  assert.strictEqual(row.email, 'newbuyer@example.com');
+});
+
+test('reconcile on login applies the stored purchase by email', async () => {
+  // Real order: buy on Whop first, sign in to lyrid.app later.
+  const sb = setup();
+  await send(delivery('membership.activated', membership({ id: 'mem_9', user: { email: 'newbuyer@example.com' }, product: { id: MEMBER } })));
+  assert.strictEqual(sb.db.whop_webhook_events[0].status, 'unmatched');
+  sb.db.profiles.push({ id: 'u2', email: 'newbuyer@example.com', tier: 'free' }); // signup trigger
+  const out = await reconcileEntitlement(sb, { id: 'u2', email: 'newbuyer@example.com' });
+  assert.strictEqual(out.reconciled, true);
+  assert.strictEqual(profile(sb, 'u2').tier, 'member');
+  assert.strictEqual(sb.db.whop_webhook_events[0].status, 'processed');
+  const again = await reconcileEntitlement(sb, { id: 'u2', email: 'newbuyer@example.com' });
+  assert.strictEqual(again.reconciled, false);
+});
+
+test('reconcile matches by Discord id when the emails differ', async () => {
+  const sb = setup();
+  sb.db.profiles = [{ id: 'u3', email: 'discord-email@example.com', tier: 'free' }];
+  await send(delivery('membership.activated', membership({ id: 'mem_d', user: { email: 'whop-email@example.com', discord: { id: 'd333' } } })));
+  assert.strictEqual(sb.db.whop_webhook_events[0].status, 'unmatched');
+  const out = await reconcileEntitlement(sb, { id: 'u3', email: 'discord-email@example.com', discordId: 'd333' });
+  assert.strictEqual(out.reconciled, true);
+  assert.strictEqual(profile(sb, 'u3').tier, 'pro');
+});
+
+test('legacy fallback (before migration): old subscription_events rows by email', async () => {
+  const sb = setup({ missingTables: ['whop_webhook_events'] });
+  sb.db.profiles = [{ id: 'u4', email: 'old@example.com', tier: 'free' }];
+  sb.db.subscription_events.push({ id: 1, source: 'whop', user_id: null, event_type: 'membership.activated', raw_payload: { type: 'membership.activated', data: membership({ id: 'mem_o', user: { email: 'old@example.com' } }) } });
+  const out = await reconcileEntitlement(sb, { id: 'u4', email: 'old@example.com' });
+  assert.strictEqual(out.reconciled, true);
+  assert.strictEqual(profile(sb, 'u4').tier, 'pro');
+  assert.strictEqual(sb.db.subscription_events[0].user_id, 'u4');
+});
+
+test('reconcile refreshes an overdue renewal from the Whop API', async () => {
+  const sb = setup({ profile: { tier: 'member', subscription_source: 'whop', subscription_id: 'mem_1', subscription_status: 'active', subscription_period_end: PAST } });
+  const fetchImpl = async () => ({ ok: true, json: async () => membership({ product: { id: MEMBER }, status: 'active', renewal_period_end: FUTURE }) });
+  const out = await reconcileEntitlement(sb, { id: 'u1', email: 'buyer@example.com' }, { env: { ...process.env, WHOP_API_KEY: 'k' }, fetchImpl });
+  assert.strictEqual(out.reconciled, true);
+  assert.strictEqual(profile(sb).subscription_period_end, FUTURE);
+});
+
+// ---------------------------------------------------------------------------
+suite('New-subscriber Discord notice (opt-in)');
+
+test('off by default; when on, posts once with no name or email', async () => {
+  const sb = setup();
+  const posts = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { posts.push({ url, body: JSON.parse(init.body) }); return { ok: true }; };
+  try {
+    await send(delivery('membership.activated', membership({ status: 'trialing' })));
+    assert.strictEqual(posts.length, 0);
+    process.env.WHOP_DISCORD_NOTIFY = 'on';
+    process.env.DISCORD_PUBLISH_WEBHOOK = 'https://discord.test/hook';
+    sb.db.profiles[0] = { id: 'u1', email: 'buyer@example.com', tier: 'free' };
+    await send(delivery('membership.activated', membership({ id: 'mem_2', status: 'trialing' })));
+    assert.strictEqual(posts.length, 1);
+    assert.strictEqual(posts[0].url, 'https://discord.test/hook');
+    assert.match(posts[0].body.content, /started a Pro trial/);
+    assert.ok(!/buyer@example\.com/.test(posts[0].body.content));
+    // renewal of an existing subscriber: no new post
+    await send(delivery('membership.updated', membership({ id: 'mem_2', status: 'active' })));
+    assert.strictEqual(posts.length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.WHOP_DISCORD_NOTIFY; delete process.env.DISCORD_PUBLISH_WEBHOOK;
+  }
+});
+
+run();

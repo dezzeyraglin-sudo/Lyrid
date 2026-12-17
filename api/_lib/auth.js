@@ -13,6 +13,8 @@
 //   - We attach to `req.user` for the endpoint handler
 
 import { getSupabaseAdmin, isSupabaseConfigured } from './supabase-admin.js';
+import { computeAccess, tierAtLeast, normalizeTier } from './entitlements.js';
+import { DAILY_QUOTAS } from './access-config.js';
 
 /**
  * The auth gate has TWO independent flags:
@@ -32,19 +34,20 @@ const PRE_MONETIZATION_USER = {
   id: null,
   email: null,
   tier: 'pro',
+  isMember: true,
   isPro: true,
   isSharp: false,
   profile: null,
   preMonetization: true,
 };
 
-function isMonetizationLaunched() {
+export function isMonetizationLaunched() {
   // Explicit opt-in — defaults to false, only true when env var explicitly set
   const v = process.env.MONETIZATION_LAUNCHED;
   return v === 'true' || v === '1' || v === 'yes';
 }
 
-function isAuthGateActive() {
+export function isAuthGateActive() {
   return isSupabaseConfigured() && isMonetizationLaunched();
 }
 
@@ -72,36 +75,47 @@ export async function authenticate(req) {
   const { data: { user }, error: userErr } = await supabase.auth.getUser(token);
   if (userErr || !user) return null;
 
-  // Step 2: load their tier from our profiles + entitlements view
-  const { data: ent, error: entErr } = await supabase
-    .from('entitlements')
-    .select('user_id, tier, subscription_status, subscription_period_end, is_pro_active, is_sharp_active')
-    .eq('user_id', user.id)
-    .single();
+  // Step 2: load their profile and decide access in code (api/_lib/entitlements.js).
+  // select('*') so newer columns (access_override, discord_id, ...) are picked up
+  // when the migration has run and simply absent when it hasn't.
+  const discordId = discordIdFromAuthUser(user);
+  const { data: profile, error: profErr } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', user.id)
+    .maybeSingle();
 
-  if (entErr) {
-    console.warn('[auth] No profile row for user', user.id, entErr.message);
-    return {
-      id: user.id,
-      email: user.email,
-      tier: 'free',
-      isPro: false,
-      isSharp: false,
-      profile: null,
-    };
-  }
+  if (profErr) console.warn('[auth] Profile lookup failed for', user.id, profErr.message);
 
-  const isProActive = ent.is_pro_active || ent.is_sharp_active;
-  const isSharpActive = ent.is_sharp_active;
+  const identity = { id: user.id, email: user.email, discordId };
+  const access = computeAccess(profErr ? null : profile, { user: identity });
+  const tier = access.tier;
 
   return {
     id: user.id,
     email: user.email,
-    tier: ent.tier,
-    isPro: isProActive,
-    isSharp: isSharpActive,
-    profile: ent,
+    discordId,
+    tier,
+    isMember: tierAtLeast(tier, 'member'),
+    isPro: tier === 'pro',
+    // 'sharp' is retired; kept so older callers don't break.
+    isSharp: String(profile?.tier || '') === 'sharp' && tier === 'pro',
+    isAdmin: access.reason === 'admin',
+    accessReason: access.reason,
+    profile: profile || null,
   };
+}
+
+/**
+ * Discord user id from a Supabase auth user (Discord OAuth).
+ */
+export function discordIdFromAuthUser(user) {
+  if (!user) return null;
+  const ident = (user.identities || []).find(i => i && i.provider === 'discord');
+  const meta = user.user_metadata || {};
+  const id = (ident && (ident.id || ident.identity_data?.provider_id || ident.identity_data?.sub)) ||
+    meta.provider_id || meta.sub || null;
+  return id ? String(id) : null;
 }
 
 /**
@@ -124,7 +138,7 @@ export function requireAuth(user) {
 
 export function requirePro(user) {
   requireAuth(user);
-  if (!user.isPro && !user.isSharp) {
+  if (!user.isPro) {
     throw new AuthError('Pro subscription required', 403, 'UPGRADE_REQUIRED_PRO');
   }
   return user;
@@ -167,11 +181,7 @@ export async function tryAuth(req, res) {
  *
  * Pro/Sharp users: this is a no-op that returns null (no enforcement needed).
  */
-const DAILY_QUOTAS = {
-  free: { deep_analyses: 3 },
-  pro: { deep_analyses: Infinity },
-  sharp: { deep_analyses: Infinity },
-};
+// Daily quotas live in access-config.js (DAILY_QUOTAS).
 
 export async function checkAndIncrementQuota(user, feature) {
   // Pre-monetization mode: no quota enforcement
@@ -185,7 +195,7 @@ export async function checkAndIncrementQuota(user, feature) {
     throw new AuthError('Sign in to use deep mode', 401, 'SIGN_IN_REQUIRED');
   }
 
-  const tier = user.tier || 'free';
+  const tier = normalizeTier(user.tier);
   const limit = DAILY_QUOTAS[tier]?.[feature];
   if (limit == null) return { used: 0, limit: 0 };
   if (limit === Infinity) return { used: 0, limit: Infinity };
@@ -211,7 +221,7 @@ export async function checkAndIncrementQuota(user, feature) {
     const current = row?.deep_analyses_count ?? 0;
     if (current >= limit) {
       throw new AuthError(
-        `Daily limit reached: ${limit} deep analyses on free tier. Upgrade to Pro for unlimited.`,
+        `Daily limit reached: ${limit} deep analyses on your plan. Upgrade to Pro for unlimited.`,
         429,
         'QUOTA_EXCEEDED'
       );
@@ -234,7 +244,7 @@ export async function checkAndIncrementQuota(user, feature) {
       .eq('user_id', user.id)
       .eq('date', today);
     throw new AuthError(
-      `Daily limit reached: ${limit} deep analyses on free tier. Upgrade to Pro for unlimited.`,
+      `Daily limit reached: ${limit} deep analyses on your plan. Upgrade to Pro for unlimited.`,
       429,
       'QUOTA_EXCEEDED'
     );
