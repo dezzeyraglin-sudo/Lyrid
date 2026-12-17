@@ -3799,6 +3799,30 @@
     .nba-game-header .nba-game-meta{font:12px var(--font-sans);color:var(--text-muted)}
     .nba-game-body{margin-bottom:20px;padding-left:2px}
     .nba-game-body.is-collapsed{display:none}
+    .nba-ci-chip{font:600 9px var(--font-sans);letter-spacing:.05em;color:var(--text-secondary);background:var(--surface-muted);padding:2px 7px;border-radius:var(--radius-pill);white-space:nowrap}
+    .nba-ci-panel{margin-top:10px;padding:9px 11px;border-radius:8px;background:var(--surface-muted)}
+    .nba-ci-log{margin-top:6px}
+    .nba-ci-bars{position:relative;display:flex;align-items:flex-end;gap:3px;height:62px;padding-right:30px}
+    .nba-ci-bar-col{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;height:100%}
+    .nba-ci-bar-val{font:9px var(--font-mono);color:var(--text-secondary);height:13px;line-height:13px}
+    .nba-ci-bar-track{flex:1;width:100%;max-width:26px;display:flex;align-items:flex-end;background:rgba(127,127,127,.08);border-radius:2px;overflow:hidden}
+    .nba-ci-bar-track>div{width:100%;border-radius:2px}
+    .nba-ci-bar-lbl{font:8px var(--font-sans);color:var(--text-muted);height:13px;line-height:13px;white-space:nowrap;overflow:hidden;max-width:100%}
+    .nba-ci-line{position:absolute;left:0;right:26px;border-top:1px dashed var(--text-primary);opacity:.75;pointer-events:none}
+    .nba-ci-line>span{position:absolute;right:-28px;top:-7px;font:9px var(--font-mono);color:var(--text-primary)}
+    .nba-ci-grid{display:grid;grid-template-columns:1fr 1fr;gap:3px 16px}
+    .nba-ci-kv{display:flex;justify-content:space-between;gap:10px;font:11px var(--font-sans);border-bottom:0.5px solid var(--border-hairline);padding:2px 0}
+    .nba-ci-table{width:100%;border-collapse:collapse;font:11px var(--font-mono);font-variant-numeric:tabular-nums;color:var(--text-secondary)}
+    .nba-ci-table th{font:600 9px var(--font-sans);letter-spacing:.06em;color:var(--text-muted);text-align:right;padding:2px 6px}
+    .nba-ci-table td{text-align:right;padding:3px 6px;border-top:0.5px solid var(--border-hairline);white-space:nowrap}
+    .nba-ci-details{margin-top:10px;border-top:0.5px solid var(--border-hairline);padding-top:8px}
+    .nba-ci-details>summary{cursor:pointer;font:600 12px var(--font-sans);color:var(--text-secondary);list-style-position:inside}
+    .nba-ci-details[open]>summary{margin-bottom:2px}
+    @media (max-width:520px){
+      .nba-ci-grid{grid-template-columns:1fr}
+      .nba-ci-bar-val{font-size:8px}
+      .nba-ci-bars{gap:2px}
+    }
   </style>
   <div id="nba-results"></div>
 </div>
@@ -25998,7 +26022,8 @@ function renderNbaBoard(out) {
         schemeUnderFactors: p.schemeUnderFactors || 0,
         verdict: p.verdict || null,
         verdictSide: p.verdictSide || null,
-        verdictReason: p.verdictReason || null
+        verdictReason: p.verdictReason || null,
+        hitRates: p.hitRates || null
       };
     }
 
@@ -26010,10 +26035,15 @@ function renderNbaBoard(out) {
           position: c.position || c.pos || null,
           archetype: c.archetype || null, recentForm: c.recentForm || null,
           matchup: c.matchup || null, oppAdj: c.oppAdj || null,
+          cardInfo: c.cardInfo || null,
           props: props
         };
       }).filter(function (c) { return c.player && c.props.length; });
     }
+
+    // cardInfo is sent on playerCards only (not repeated on every prop row)
+    var infoById = {};
+    ((o && o.playerCards) || []).forEach(function (c) { if (c && c.cardInfo) infoById[String(c.playerId || c.player)] = c.cardInfo; });
 
     function fromFlatRows(rows) {
       var byKey = {};
@@ -26025,7 +26055,8 @@ function renderNbaBoard(out) {
           playerId: r.playerId, player: r.player, team: r.team, opponent: r.opponent,
           position: r.position || r.pos || null,
           archetype: r.archetype || null, recentForm: r.recentForm || null,
-          matchup: r.matchup || null, oppAdj: r.oppAdj || null, props: []
+          matchup: r.matchup || null, oppAdj: r.oppAdj || null, props: [],
+          cardInfo: r.cardInfo || infoById[String(r.playerId || r.player)] || null
         };
         // Flat row may already be a prop, or a playerCard-like object
         if (r.props && r.props.length) {
@@ -26240,6 +26271,217 @@ function renderNbaBoard(out) {
       + '<div style="position:absolute;left:' + projPct + '%;top:50%;width:8px;height:8px;background:' + col[1] + ';border:1.5px solid var(--surface-card);border-radius:50%;transform:translate(-50%,-50%)" title="projection ' + p.projection + '"></div></div>';
   }
 
+  // ---- NBA player-card detail (matches the WNBA card's info depth) ----
+  // Everything here is display-only and comes from card.cardInfo, which
+  // /api/nba/analyze builds from the game log it already loads.
+  function nbaEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function nbaNum(v, d) { return (v == null || !isFinite(Number(v))) ? '\u2014' : Number(v).toFixed(d == null ? 1 : d); }
+  function nbaPct(v) { return (v == null || !isFinite(Number(v))) ? '\u2014' : Math.round(Number(v) * 100) + '%'; }
+  function nbaMarketVal(g, market) {
+    var pts = g.pts || 0, reb = g.reb || 0, ast = g.ast || 0;
+    if (market === 'points') return g.pts;
+    if (market === 'rebounds') return g.reb;
+    if (market === 'assists') return g.ast;
+    if (market === 'pra') return pts + reb + ast;
+    if (market === 'pts_rebs') return pts + reb;
+    if (market === 'pts_asts') return pts + ast;
+    if (market === 'rebs_asts') return reb + ast;
+    if (market === 'threes') return g.fg3m;
+    return null;
+  }
+  function nbaShortDate(d) {
+    if (!d) return '';
+    var p = String(d).split('-');
+    return p.length === 3 ? (Number(p[1]) + '/' + Number(p[2])) : String(d);
+  }
+  function nbaHitRates(c, p) {
+    if (p.hitRates) return p.hitRates;
+    var ci = c.cardInfo;
+    if (!ci || !ci.log || !ci.log.length || p.line == null) return null;
+    var vals = ci.log.slice(0, 10).map(function (g) { return nbaMarketVal(g, p.market); }).filter(function (v) { return v != null; });
+    if (!vals.length) return null;
+    var count = function (arr) { return { over: arr.filter(function (v) { return v > p.line; }).length, under: arr.filter(function (v) { return v < p.line; }).length, push: arr.filter(function (v) { return v === p.line; }).length, n: arr.length }; };
+    return { l5: count(vals.slice(0, 5)), l10: count(vals) };
+  }
+  var NBA_EYEBROW = 'font:700 9px var(--font-sans);letter-spacing:.1em;color:var(--text-muted);margin-bottom:4px';
+  var NBA_SUB = 'font:11px var(--font-sans);color:var(--text-secondary);line-height:1.7';
+  var NBA_B = 'font-family:var(--font-mono);color:var(--text-primary);font-variant-numeric:tabular-nums';
+
+  // Header chips: injury status, home/away, rest / back-to-back, teammates out
+  function nbaHeaderChips(c) {
+    var ci = c.cardInfo; if (!ci) return '';
+    var chips = [];
+    var st = ci.injury && ci.injury.status;
+    if (st) {
+      var bad = /out|doubt/i.test(st);
+      chips.push('<span class="nba-ci-chip" style="background:' + (bad ? 'rgba(224,128,128,.18)' : 'rgba(214,162,74,.18)') + ';color:' + (bad ? 'var(--danger,#e08080)' : '#d6a24a') + '">' + nbaEsc(String(st).toUpperCase()) + (ci.injury.detail ? ' \u00B7 ' + nbaEsc(ci.injury.detail) : '') + '</span>');
+    }
+    if (ci.b2b) chips.push('<span class="nba-ci-chip" style="background:rgba(214,162,74,.18);color:#d6a24a">BACK-TO-BACK</span>');
+    else if (ci.restDays != null && ci.restDays >= 2 && ci.restDays <= 7) chips.push('<span class="nba-ci-chip">' + ci.restDays + ' DAYS REST</span>');
+    if (ci.teammatesOut && ci.teammatesOut.length) {
+      var names = ci.teammatesOut.map(function (t) { return t.name; });
+      chips.push('<span class="nba-ci-chip" title="' + nbaEsc(names.join(', ')) + ' out">TEAMMATES OUT: ' + nbaEsc(names.slice(0, 2).join(', ')) + (names.length > 2 ? ' +' + (names.length - 2) : '') + '</span>');
+    }
+    return chips.length ? '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px">' + chips.join('') + '</div>' : '';
+  }
+
+  // Per-prop: last-10 results vs today's line as a mini bar chart + L5/L10 hit counts
+  function nbaPropLogHtml(c, p) {
+    var ci = c.cardInfo;
+    if (!ci || !ci.log || !ci.log.length || p.line == null) return '';
+    var games = ci.log.slice(0, 10).slice().reverse(); // oldest -> newest
+    var vals = games.map(function (g) { return nbaMarketVal(g, p.market); });
+    if (vals.every(function (v) { return v == null; })) return '';
+    var maxV = Math.max.apply(null, vals.filter(function (v) { return v != null; }).concat([Number(p.line), 1]));
+    var bars = games.map(function (g, i) {
+      var v = vals[i];
+      if (v == null) return '<div class="nba-ci-bar-col"></div>';
+      var h = Math.max(6, Math.round((v / maxV) * 100));
+      var col = v > p.line ? 'var(--cool,#5bbf7a)' : v < p.line ? 'var(--danger,#e08080)' : 'var(--text-muted)';
+      var tip = nbaShortDate(g.date) + ' ' + (g.ha === 'away' ? '@' : 'vs') + ' ' + (g.opp || '') + ': ' + v + ' ' + p.marketLabel + ' (' + (g.min != null ? g.min + ' min' : '') + ')';
+      return '<div class="nba-ci-bar-col" title="' + nbaEsc(tip) + '">'
+        + '<div class="nba-ci-bar-val">' + v + '</div>'
+        + '<div class="nba-ci-bar-track"><div style="height:' + h + '%;background:' + col + '"></div></div>'
+        + '<div class="nba-ci-bar-lbl">' + nbaEsc(g.opp || '') + '</div></div>';
+    }).join('');
+    var linePct = Math.max(0, Math.min(100, (Number(p.line) / maxV) * 100));
+    var hr = nbaHitRates(c, p);
+    var cnt = function (w, label) {
+      if (!w || !w.n) return '';
+      return label + ' <b style="' + NBA_B + '">' + w.over + '/' + w.n + '</b> over' + (w.push ? ' (' + w.push + ' push)' : '');
+    };
+    var counts = hr ? [cnt(hr.l5, 'L5'), cnt(hr.l10, 'L' + (hr.l10 ? hr.l10.n : 10))].filter(Boolean).join(' \u00B7 ') : '';
+    return '<div class="nba-ci-log">'
+      + '<div class="nba-ci-bars">' + bars
+      + '<div class="nba-ci-line" style="bottom:calc(13px + (100% - 13px - 13px) * ' + (linePct / 100).toFixed(3) + ')" title="line ' + p.line + '"><span>' + p.line + '</span></div>'
+      + '</div>'
+      + '<div style="margin-top:3px;font:11px var(--font-sans);color:var(--text-muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>' + (counts ? 'Cleared ' + p.line + ' ' + p.marketLabel + ': ' + counts : '') + '</span><span style="font-size:10px">Last ' + games.length + ' games, oldest → newest · <span style="color:var(--cool,#5bbf7a)">■</span> over line · <span style="color:var(--danger,#e08080)">■</span> under</span></div>'
+      + '</div>';
+  }
+
+  function nbaPropHitsHtml(c, p) {
+    var hr = nbaHitRates(c, p);
+    if (!c.cardInfo || !hr) return '';
+    var cnt = function (w, label) {
+      if (!w || !w.n) return '';
+      return label + ' <b style="' + NBA_B + '">' + w.over + '/' + w.n + '</b> over' + (w.push ? ' (' + w.push + ' push)' : '');
+    };
+    var counts = [cnt(hr.l5, 'L5'), cnt(hr.l10, 'L' + (hr.l10 ? hr.l10.n : 10))].filter(Boolean).join(' \u00B7 ');
+    return counts ? '<div style="margin-top:4px;font:11px var(--font-sans);color:var(--text-muted)">Cleared ' + p.line + ' ' + p.marketLabel + ': ' + counts + '</div>' : '';
+  }
+
+  // Minutes panel: projection + range, recent minutes, rest
+  function nbaMinutesHtml(c) {
+    var ci = c.cardInfo; if (!ci || !ci.minutes) return '';
+    var mm = ci.minutes;
+    var hasProj = mm.proj != null && isFinite(Number(mm.proj));
+    if (!hasProj && mm.l5 == null) return '';
+    var bar = '';
+    if (hasProj && mm.floor != null && mm.ceiling != null && mm.ceiling > mm.floor) {
+      var pctPos = Math.max(2, Math.min(100, Math.round(((mm.proj - mm.floor) / (mm.ceiling - mm.floor)) * 100)));
+      bar = '<div style="position:relative;height:5px;border-radius:3px;background:var(--surface-muted);margin-top:6px"><div style="position:absolute;left:0;top:0;bottom:0;width:' + pctPos + '%;border-radius:3px;background:var(--brand-primary,#4a7ab5)"></div></div>';
+    }
+    var rest = ci.b2b ? '<span style="color:#d6a24a;font-weight:600">back-to-back</span>'
+      : (ci.restDays != null ? ci.restDays + ' day' + (ci.restDays === 1 ? '' : 's') + ' rest' : '');
+    var consist = mm.cv != null ? ' \u00B7 swing ' + Math.round(mm.cv * 100) + '%' : '';
+    return '<div class="nba-ci-panel">'
+      + '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span style="' + NBA_EYEBROW + ';margin:0">MINUTES</span>' + (rest ? '<span style="font:11px var(--font-sans);color:var(--text-muted)">' + rest + '</span>' : '') + '</div>'
+      + (hasProj ? '<div style="display:flex;align-items:baseline;gap:6px;margin-top:3px;flex-wrap:wrap"><span style="font:800 20px var(--font-sans);color:var(--text-primary);font-variant-numeric:tabular-nums">' + nbaNum(mm.proj) + '</span><span style="font:11px var(--font-sans);color:var(--text-secondary)">proj min' + (mm.floor != null && mm.ceiling != null ? ' \u00B7 range ' + nbaNum(mm.floor) + '\u2013' + nbaNum(mm.ceiling) : '') + '</span></div>' + bar : '')
+      + '<div style="' + NBA_SUB + ';margin-top:4px">Last 5 <b style="' + NBA_B + '">' + nbaNum(mm.l5) + '</b> \u00B7 last 10 <b style="' + NBA_B + '">' + nbaNum(mm.l10) + '</b> \u00B7 season <b style="' + NBA_B + '">' + nbaNum(mm.season) + '</b>' + consist + '</div>'
+      + '</div>';
+  }
+
+  // Recent shooting form: L10 vs L5 (PPG, shot attempts, TS%)
+  function nbaShootingHtml(c) {
+    var ci = c.cardInfo; if (!ci) return '';
+    var cell = function (w, lbl) {
+      if (!w) return '<div style="flex:1"></div>';
+      return '<div style="flex:1;text-align:center;padding:7px 4px">'
+        + '<div style="' + NBA_EYEBROW + ';margin-bottom:2px">' + lbl + (w.gp < (lbl === 'LAST 10' ? 10 : lbl === 'LAST 5' ? 5 : 0) ? ' <span style="opacity:.7">(' + w.gp + ')</span>' : '') + '</div>'
+        + '<div style="font:800 16px var(--font-sans);color:var(--text-primary)">' + nbaNum(w.pts) + '<span style="font:600 9px var(--font-sans);color:var(--text-muted);margin-left:2px">PPG</span></div>'
+        + '<div style="font:10px var(--font-sans);color:var(--text-secondary);margin-top:2px">' + nbaNum(w.fga) + ' FGA \u00B7 ' + nbaNum(w.fg3m) + ' 3PM</div>'
+        + '<div style="font:10px var(--font-sans);color:var(--text-secondary)">' + nbaPct(w.tsPct) + ' TS</div></div>';
+    };
+    if (!ci.l10 && !ci.l5 && !ci.season) return '';
+    var sep = '<div style="width:1px;background:var(--border-hairline)"></div>';
+    return '<div style="margin-top:10px"><div style="' + NBA_EYEBROW + '">RECENT SHOOTING FORM</div>'
+      + '<div style="display:flex;align-items:stretch;background:var(--surface-muted);border-radius:8px;overflow:hidden">'
+      + cell(ci.season, 'SEASON') + sep + cell(ci.l10, 'LAST 10') + sep + cell(ci.l5, 'LAST 5') + '</div></div>';
+  }
+
+  // Collapsible details: profile, recent form by stat, matchup, splits, game log
+  function nbaDetailsHtml(c) {
+    var ci = c.cardInfo; if (!ci) return '';
+    var row = function (k, v, cls) {
+      return '<div class="nba-ci-kv"><span style="color:var(--text-muted)">' + k + '</span><b style="font-family:var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap;color:' + (cls === 'pos' ? 'var(--cool,#5bbf7a)' : cls === 'neg' ? 'var(--danger,#e08080)' : 'var(--text-primary)') + '">' + v + '</b></div>';
+    };
+    var prof = [];
+    if (ci.usageRate != null) prof.push(row('Usage rate', nbaNum(ci.usageRate) + '%'));
+    if (ci.minutes && ci.minutes.proj != null) prof.push(row('Projected minutes', nbaNum(ci.minutes.proj)));
+    if (ci.season && ci.season.tsPct != null) prof.push(row('True shooting (season)', nbaPct(ci.season.tsPct)));
+    if (ci.l10 && ci.l10.tsPct != null) prof.push(row('True shooting (last 10)', nbaPct(ci.l10.tsPct)));
+    if (ci.position) prof.push(row('Position', nbaEsc(ci.position)));
+    if (ci.season && ci.season.gp != null) prof.push(row('Games played', ci.season.gp, ci.season.gp < 5 ? 'neg' : ''));
+
+    // Recent form by stat: season / L10 / L5 with a hot / cooling tag
+    var formRows = '';
+    if (ci.season) {
+      var stat = function (label, key) {
+        var s = ci.season ? ci.season[key] : null, l10 = ci.l10 ? ci.l10[key] : null, l5 = ci.l5 ? ci.l5[key] : null;
+        var tag = '';
+        if (s != null && l5 != null && s > 0) {
+          var dp = (l5 - s) / s;
+          tag = dp >= 0.10 ? '<span style="color:var(--cool,#5bbf7a);font-weight:700">HOT</span>' : dp <= -0.10 ? '<span style="color:var(--danger,#e08080);font-weight:700">COOLING</span>' : '<span style="color:var(--text-muted)">STEADY</span>';
+        }
+        return '<tr><td style="text-align:left;color:var(--text-secondary)">' + label + '</td><td>' + nbaNum(s) + '</td><td>' + nbaNum(l10) + '</td><td><b style="color:var(--text-primary)">' + nbaNum(l5) + '</b></td><td style="text-align:right">' + tag + '</td></tr>';
+      };
+      formRows = '<table class="nba-ci-table"><thead><tr><th style="text-align:left"></th><th>Season</th><th>L10</th><th>L5</th><th></th></tr></thead><tbody>'
+        + stat('Points', 'pts') + stat('Rebounds', 'reb') + stat('Assists', 'ast') + stat('3PM', 'fg3m') + stat('Minutes', 'min') + '</tbody></table>';
+    }
+
+    // Matchup
+    var mu = [];
+    var ha = ci.isHome === true ? 'Home' : ci.isHome === false ? 'Away' : '';
+    mu.push((ha ? ha + ' ' : '') + (ci.isHome === false ? '@' : 'vs') + ' <b style="color:var(--text-primary)">' + nbaEsc(c.opponent || '') + '</b>');
+    if (ci.spread != null) mu.push(ci.spread < 0 ? nbaEsc(c.team || '') + ' favored by ' + Math.abs(ci.spread) : ci.spread > 0 ? nbaEsc(c.team || '') + ' underdog by ' + ci.spread : 'pick\u2019em');
+    if (ci.gameTotal != null) mu.push('game total <b style="' + NBA_B + '">' + ci.gameTotal + '</b>');
+    var mt = c.matchup || null;
+    if (mt && mt.defRtg != null) mu.push(nbaEsc(c.opponent || '') + ' def rating <b style="' + NBA_B + '">' + nbaNum(mt.defRtg) + '</b>');
+    if (mt && mt.pace != null) mu.push('pace <b style="' + NBA_B + '">' + nbaNum(mt.pace) + '</b>');
+    if (mt && mt.oppFgPct != null) mu.push('opp FG% <b style="' + NBA_B + '">' + nbaPct(mt.oppFgPct) + '</b>');
+    if (ci.vsOpponent && ci.vsOpponent.n) mu.push('vs ' + nbaEsc(c.opponent || '') + ' this season (' + ci.vsOpponent.n + 'g): <b style="' + NBA_B + '">' + nbaNum(ci.vsOpponent.pts) + '</b> pts \u00B7 <b style="' + NBA_B + '">' + nbaNum(ci.vsOpponent.reb) + '</b> reb \u00B7 <b style="' + NBA_B + '">' + nbaNum(ci.vsOpponent.ast) + '</b> ast');
+
+    // Splits
+    var sp = ci.splits || {};
+    var splitRows = '';
+    if ((sp.home && sp.home.gp) || (sp.away && sp.away.gp)) {
+      var srow = function (label, s, today) {
+        s = s || { gp: 0 };
+        return '<tr' + (today ? ' style="background:rgba(127,127,127,.08)"' : '') + '><td style="text-align:left;color:var(--text-secondary)">' + label + (today ? ' \u25C2 today' : '') + '</td><td>' + (s.gp || 0) + '</td><td>' + nbaNum(s.min) + '</td><td>' + nbaNum(s.pts) + '</td><td>' + nbaNum(s.reb) + '</td><td>' + nbaNum(s.ast) + '</td></tr>';
+      };
+      splitRows = '<table class="nba-ci-table"><thead><tr><th style="text-align:left"></th><th>GP</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th></tr></thead><tbody>'
+        + srow('Home', sp.home, ci.isHome === true) + srow('Away', sp.away, ci.isHome === false) + '</tbody></table>';
+    }
+
+    // Game log table (newest first)
+    var logRows = '';
+    if (ci.log && ci.log.length) {
+      logRows = '<div style="overflow-x:auto"><table class="nba-ci-table"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Opp</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>PRA</th><th>3PM</th></tr></thead><tbody>'
+        + ci.log.map(function (g) {
+          return '<tr><td style="text-align:left;color:var(--text-muted)">' + nbaShortDate(g.date) + '</td><td style="text-align:left;color:var(--text-secondary)">' + (g.ha === 'away' ? '@' : 'vs') + ' ' + nbaEsc(g.opp || '') + '</td><td>' + (g.min != null ? g.min : '\u2014') + '</td><td>' + (g.pts != null ? g.pts : '\u2014') + '</td><td>' + (g.reb != null ? g.reb : '\u2014') + '</td><td>' + (g.ast != null ? g.ast : '\u2014') + '</td><td>' + ((g.pts || 0) + (g.reb || 0) + (g.ast || 0)) + '</td><td>' + (g.fg3m != null ? g.fg3m : '\u2014') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+
+    var sec = function (title, html) { return html ? '<div style="margin-top:10px"><div style="' + NBA_EYEBROW + '">' + title + '</div>' + html + '</div>' : ''; };
+    var body = sec('PLAYER PROFILE', prof.length ? '<div class="nba-ci-grid">' + prof.join('') + '</div>' : '')
+      + sec('RECENT FORM', formRows)
+      + sec('MATCHUP', mu.length ? '<div style="' + NBA_SUB + '">' + mu.join(' \u00B7 ') + '</div>' : '')
+      + sec('HOME / AWAY SPLITS', splitRows)
+      + sec('LAST ' + ((ci.log && ci.log.length) || 0) + ' GAMES', logRows);
+    if (!body) return '';
+    return '<details class="nba-ci-details"><summary>Player stats, matchup &amp; game log</summary>' + body + '</details>';
+  }
+
   function renderPlayerCard(c) {
     var a = c.archetype || {}, rf = c.recentForm || {}, l5 = rf.l5 || {}, trend = rf.trend || {};
     var tArrow = trend.state === 'heating' ? '\u25B2' : trend.state === 'cooling' ? '\u25BC' : '\u2192';
@@ -26259,7 +26501,7 @@ function renderNbaBoard(out) {
     } else {
       photoHtml = '<div style="width:40px;height:40px;border-radius:50%;background:var(--surface-muted);border:0.5px solid var(--border-hairline);display:flex;align-items:center;justify-content:center;font:600 13px var(--font-sans);color:var(--text-muted);flex-shrink:0">' + initials + '</div>';
     }
-    var props = (c.props || []).map(function (p) {
+    var props = (c.props || []).map(function (p, pi) {
       var col = tierCol(p.tier), arrow = p.side === 'under' ? '\u25BC' : '\u25B2';
       var range = (p.floor != null && p.ceiling != null) ? '<span style="color:var(--text-muted)">' + p.floor + '\u2013' + p.ceiling + '</span>' : '';
       var badge = p.isBet
@@ -26288,7 +26530,7 @@ function renderNbaBoard(out) {
         + '<div style="font:12px var(--font-mono);color:var(--text-muted)">' + Math.round((p.prob || 0) * 100) + '%</div>'
         + '<div>' + badge + '</div></div>';
       var vReason = (p.verdict && p.verdictReason) ? '<div style="margin-top:3px;font:12px var(--font-sans);color:' + (NBA_VERDICT_COLORS[p.verdict] || {}).text + '">' + String(p.verdictReason).replace(/</g, '&lt;') + '</div>' : '';
-      return '<div style="padding:8px 0;border-top:0.5px solid var(--border-hairline)">' + row + gauge(p) + vReason + checklist + '</div>';
+      return '<div style="padding:8px 0;border-top:0.5px solid var(--border-hairline)">' + row + gauge(p) + vReason + checklist + (pi === 0 ? nbaPropLogHtml(c, p) : nbaPropHitsHtml(c, p)) + '</div>';
     }).join('');
 
     // Matchup read strip
@@ -26319,9 +26561,16 @@ function renderNbaBoard(out) {
       + (a.archetype || a.label ? '<div style="font:12px var(--font-sans);color:var(--text-secondary);margin-top:2px">' + (a.archetype || a.label) + (a.signalHint ? ' \u00B7 <span style="color:var(--text-muted)">' + a.signalHint + '</span>' : '') + '</div>' : '')
       + (rf.l5 ? '<div style="font:12px var(--font-sans);color:var(--text-muted);margin-top:3px">L5 <b style="font-family:var(--font-mono);color:var(--text-secondary)">' + l5.ppg + '</b> ppg \u00B7 ' + Math.round((l5.tsPct || 0) * 100) + '% TS \u00B7 ' + tArrow + ' ' + (trend.state || '') + '</div>' : '')
       + '</div></div>'
-      + '<div style="font:12px var(--font-sans);color:var(--text-secondary);white-space:nowrap;padding-top:2px">' + (c.team || '') + '</div></div>'
+      + '<div style="font:12px var(--font-sans);color:var(--text-secondary);white-space:nowrap;padding-top:2px;text-align:right">' + (c.team || '')
+      + (c.opponent ? '<div style="font:11px var(--font-sans);color:var(--text-muted);margin-top:2px">' + (c.cardInfo && c.cardInfo.isHome === false ? '@ ' : 'vs ') + c.opponent + '</div>' : '')
+      + '</div></div>'
+      + nbaHeaderChips(c)
       + matchupHtml
-      + '<div style="margin-top:6px">' + props + '</div></div>';
+      + '<div style="margin-top:6px">' + props + '</div>'
+      + nbaMinutesHtml(c)
+      + nbaShootingHtml(c)
+      + nbaDetailsHtml(c)
+      + '</div>';
   }
 
   // Attach matchup reads and build top-of-board Key Reads list
