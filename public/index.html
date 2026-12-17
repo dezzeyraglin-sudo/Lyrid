@@ -6383,6 +6383,7 @@ function saveState() {
       wnbaGameBets: state.wnbaGameBets || {},
       wnbaPropHistory: state.wnbaPropHistory || {},
       nflPropHistory: state.nflPropHistory || {},
+      nbaPropHistory: state.nbaPropHistory || {},
       picks: state.picks || {},
       _v: 1,
     }));
@@ -17455,7 +17456,7 @@ function renderHistory() {
       <button class="history-subnav-btn ${historyView==='nba'?'active':''}" data-hist-view="nba" onclick="switchHistoryView('nba')">★ NBA BEST BETS</button>
       <button class="history-subnav-btn ${historyView==='wnbagames'?'active':''}" data-hist-view="wnbagames" onclick="switchHistoryView('wnbagames')">◈ WNBA GAME BETS</button>
       <button class="history-subnav-btn ${historyView==='nfl'?'active':''}" data-hist-view="nfl" onclick="switchHistoryView('nfl')">▲ NFL PROPS</button>
-      ${historyView === 'nfl' ? `<button class="btn sm" onclick="nflReloadHistory()" style="margin-left:auto" title="Grading runs on the server; this reloads the shared record">↻ REFRESH</button>` : historyView === 'wnba' ? `<button class="btn sm" onclick="gradeWnbaProps()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'wnbagames' ? `<button class="btn sm" onclick="gradeWnbaGameBets()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'gamebets' ? `<button class="btn sm" onclick="gradeGameLineBets()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'yrfi' ? `<button class="btn sm" onclick="gradeFirstInningBets()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'pitcherbets' ? `<button class="btn sm" onclick="gradePitcherPropBets()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'calibration' ? `<button class="btn sm" onclick="gradeProjectionAudit()" style="margin-left:auto">⚡ GRADE ALL</button><button class="btn sm" onclick="backfillInningData()" style="margin-left:6px" title="Fetch per-inning data for already-graded games (one-time backfill)">⊕ BACKFILL INNINGS</button><button class="btn sm" onclick="document.getElementById('lyrid-import-input').click()" style="margin-left:6px" title="Import a state JSON backup or picks CSV">⬆ IMPORT DATA</button><input type="file" id="lyrid-import-input" accept=".json,.csv" style="display:none" onchange="handleImportFile(event)">` : `<button class="btn sm" onclick="manualAddHitterToHistory()" style="margin-left:auto">+ ADD HITTER</button>
+      ${historyView === 'nfl' ? `<button class="btn sm" onclick="nflReloadHistory()" style="margin-left:auto" title="Grading runs on the server; this reloads the shared record">↻ REFRESH</button>` : historyView === 'wnba' ? `<button class="btn sm" onclick="gradeWnbaProps()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'nba' ? `<button class="btn sm" onclick="gradeNbaProps()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'wnbagames' ? `<button class="btn sm" onclick="gradeWnbaGameBets()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'gamebets' ? `<button class="btn sm" onclick="gradeGameLineBets()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'yrfi' ? `<button class="btn sm" onclick="gradeFirstInningBets()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'pitcherbets' ? `<button class="btn sm" onclick="gradePitcherPropBets()" style="margin-left:auto">⚡ GRADE ALL</button>` : historyView === 'calibration' ? `<button class="btn sm" onclick="gradeProjectionAudit()" style="margin-left:auto">⚡ GRADE ALL</button><button class="btn sm" onclick="backfillInningData()" style="margin-left:6px" title="Fetch per-inning data for already-graded games (one-time backfill)">⊕ BACKFILL INNINGS</button><button class="btn sm" onclick="document.getElementById('lyrid-import-input').click()" style="margin-left:6px" title="Import a state JSON backup or picks CSV">⬆ IMPORT DATA</button><input type="file" id="lyrid-import-input" accept=".json,.csv" style="display:none" onchange="handleImportFile(event)">` : `<button class="btn sm" onclick="manualAddHitterToHistory()" style="margin-left:auto">+ ADD HITTER</button>
       <button class="btn sm" onclick="gradeAllBestBets()" style="margin-left:6px">⚡ GRADE ALL</button>`}
     </div>
   `;
@@ -17677,7 +17678,9 @@ function renderHistory() {
 
     // Only REAL-line props count toward win/loss record; inferred props still
     // contribute MAE. Split so the headline record isn't polluted by shadow lines.
-    const realLine = all.filter(e => e.lineSource === 'provided');
+    // NBA logs PrizePicks standard lines as lineSource 'prizepicks' (never 'provided').
+    const realLine = all.filter(e => e.lineSource === 'provided' ||
+      (historyView === 'nba' && (e.lineSource === 'prizepicks' || e.lineStatus === 'standard')));
     const overall = computeWnbaPropStats(realLine);
     const overallMaeAll = computeWnbaPropStats(all);  // MAE across everything
     const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 14);
@@ -20097,6 +20100,9 @@ async function autoGradeOnAppOpen() {
   catch(err) { console.warn('[autoGrade] nfl totals failed:', (err&&err.message)||err); }
   try { if (typeof window.gradeWnbaProps === 'function') await window.gradeWnbaProps({ silent: true }); }
   catch(err) { console.warn('[autoGrade] wnba props failed:', err.message); }
+  // NBA props were logged every slate but never graded (no NBA grader existed).
+  try { if (typeof window.gradeNbaProps === 'function') await window.gradeNbaProps({ silent: true }); }
+  catch(err) { console.warn('[autoGrade] nba props failed:', (err && err.message) || err); }
 
   try { if (typeof window.gradeWnbaGameBets === 'function') await window.gradeWnbaGameBets({ silent: true }); }
   catch(err) { console.warn('[autoGrade] wnba game bets failed:', err.message); }
@@ -25578,11 +25584,19 @@ function inferNbaPos(card) {
 function logNbaBestBets(candidates) {
   state.nbaPropHistory = state.nbaPropHistory || {};
   for (const c of (candidates || [])) {
-    const date = c.date; state.nbaPropHistory[date] = state.nbaPropHistory[date] || {};
-    state.nbaPropHistory[date][c.id] = Object.assign({}, state.nbaPropHistory[date][c.id], {
+    const date = c.date; if (!date) continue;
+    state.nbaPropHistory[date] = state.nbaPropHistory[date] || {};
+    // /api/nba/analyze candidates carry no `id`, so keying on c.id collapsed every
+    // candidate of a slate into one "undefined" row. Build the stable id instead
+    // (same shape as the ids already in saved history).
+    const id = c.id || ['nba', date, c.gameId || '', c.player || '', c.market || '', c.side || c.lean || ''].join(':');
+    const prev = state.nbaPropHistory[date][id];
+    if (prev && prev.graded) continue;   // never reset a graded pick back to pending
+    state.nbaPropHistory[date][id] = Object.assign({}, prev, {
       date: date, sport: 'nba', player: c.player, team: c.team, opponent: c.opponent,
-      market: c.market, line: c.line, projection: c.projection, edge: c.edge, lean: c.lean,
+      market: c.market, line: c.line, projection: c.projection, edge: c.edge, lean: c.lean || c.side,
       probOver: c.probOver, tier: c.tier, lineSource: c.lineSource, recommendation: c.recommendation,
+      playerId: c.playerId != null ? c.playerId : null, gameId: c.gameId || null,
       isBestBet: true, confidence: c.cashRate, floor: c.floor, ceiling: c.ceiling,
       reason: c.why, lineStatus: (c.flags && c.flags.lineStatus) || 'standard',
       // --- checklist / scheme-risk (new) ---
@@ -25599,6 +25613,79 @@ function logNbaBestBets(candidates) {
   }
   try { if (typeof saveState === 'function') saveState(); } catch (_) {}
 }
+
+// Grade NBA props for one date (or all ungraded dates) against actual ESPN box scores
+// from /api/nba/results. Mirrors gradeWnbaProps(). NBA entries store lowercase leans
+// ('under') and markets like pts_rebs / pts_asts / rebs_asts / pra, so both are normalized.
+function nbaNormName(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[.'`\u2019]/g, '')
+    .replace(/\b(jr|sr|ii|iii|iv|v)\b/g, '')
+    .replace(/[^a-z ]/g, '')
+    .replace(/\s+/g, ' ').trim();
+}
+function nbaMarketKey(market) {
+  const m = String(market || '').toLowerCase().replace(/[\s+-]+/g, '_');
+  if (/^(pra|pts_rebs_asts|points_rebounds_assists)$/.test(m)) return 'pra';
+  if (/^(pts_rebs|points_rebounds|pr)$/.test(m)) return 'pts_rebs';
+  if (/^(pts_asts|points_assists|pa)$/.test(m)) return 'pts_asts';
+  if (/^(rebs_asts|rebounds_assists|ra)$/.test(m)) return 'rebs_asts';
+  if (m.includes('three') || m === '3pm' || m === 'fg3m') return 'threes';
+  if (m.includes('rebound')) return 'rebounds';
+  if (m.includes('assist')) return 'assists';
+  if (m.includes('point')) return 'points';
+  return m;
+}
+window.gradeNbaProps = async function(opts = {}) {
+  const silent = opts.silent;
+  state.nbaPropHistory = state.nbaPropHistory || {};
+  const dates = opts.date ? [opts.date]
+    : Object.keys(state.nbaPropHistory).filter(d =>
+        Object.values(state.nbaPropHistory[d] || {}).some(e => e && !e.graded));
+  if (dates.length === 0) { if (!silent) showToast('Nothing to grade'); return; }
+
+  const today = getTodayStr();
+  let gradedCount = 0;
+  for (const date of dates) {
+    try {
+      const res = await fetch(`/api/nba/results?date=${encodeURIComponent(date)}`);
+      const data = await res.json();
+      if (!data.ok || !data.byPlayer) continue;
+      // Older builds could log under the key "undefined" (candidates carried no id).
+      // Rescue those rows under their proper key so each prop grades on its own.
+      const day = state.nbaPropHistory[date] || {};
+      if (day.undefined) {
+        const orphan = day.undefined;
+        delete day.undefined;
+        if (orphan && orphan.player) {
+          const k = ['nba', date, orphan.gameId || '', orphan.player, orphan.market, orphan.lean || orphan.side || ''].join(':');
+          if (!day[k]) day[k] = orphan;
+        }
+      }
+      Object.values(day).forEach(e => {
+        if (!e || e.graded) return;
+        const box = data.byPlayer[e.player] || data.byPlayer[nbaNormName(e.player)];
+        if (!box) return;                         // player not posted yet (game not final)
+        if (!box.final && date >= today) return;  // game still live today
+        if (!box.didPlay) { e.result = 'dnp'; e.actual = 0; e.graded = true; gradedCount++; return; }
+        const actual = box[nbaMarketKey(e.market)];
+        if (actual == null) return;
+        const line = Number(e.line);
+        if (!Number.isFinite(line)) return;
+        const lean = String(e.lean || e.recommendation || e.side || '').toLowerCase();
+        if (lean !== 'over' && lean !== 'under') return;
+        e.actual = actual;
+        e.error = e.projection != null ? Number((e.projection - actual).toFixed(2)) : null;
+        const push = actual === line;
+        e.result = push ? 'push' : ((lean === 'over') === (actual > line) ? 'win' : 'loss');
+        e.graded = true;
+        gradedCount++;
+      });
+    } catch (err) { if (!silent) console.warn('[gradeNbaProps]', date, err && err.message); }
+  }
+  if (gradedCount > 0) { saveState(); if (typeof renderHistory === 'function') renderHistory(); }
+  if (!silent) showToast(gradedCount > 0 ? `Graded ${gradedCount} NBA props` : 'No newly final results');
+};
 // Build favorable / projected-short matchup reads from oppAdj, scheme, proj vs line
 function buildNbaMatchupRead(card) {
   var fav = [];
