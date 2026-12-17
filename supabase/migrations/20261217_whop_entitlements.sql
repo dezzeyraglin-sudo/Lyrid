@@ -2,12 +2,14 @@
 --
 -- Whop payment automation + server-side paywall (PR: feat/whop-paywall-automation)
 --
--- RUN THIS IN THE SUPABASE SQL EDITOR *BEFORE* MERGING THE PR.
+-- RUN THIS IN THE SUPABASE SQL EDITOR (it hasn't been run yet; safe to run after the merge too).
 -- It is idempotent (safe to run twice) and only adds things; it never drops data.
 --
 -- What it does
 --   1. Allows tier = 'member' (the old CHECK only allowed free/pro/sharp, so
 --      Member buyers were stored as 'free' and got nothing).
+--   1b. Allows every subscription_status the webhook writes (completed, canceling,
+--      expired, unresolved, refunded, disputed) on top of the existing ones.
 --   2. Adds Whop/Discord columns to profiles + an owner comp column
 --      (access_override).
 --   3. Creates whop_webhook_events: one row per Whop delivery (dedupe by
@@ -34,6 +36,42 @@ end $$;
 
 alter table public.profiles
   add constraint profiles_tier_check check (tier in ('free', 'member', 'pro', 'sharp'));
+
+-- 1b. subscription_status CHECK ---------------------------------------------
+-- The live constraint only allows active, past_due, canceled, inactive and
+-- trialing. The webhook also writes:
+--   completed   one-time purchase finished (membership.activated / updated)
+--   canceling   Whop status on membership.updated
+--   expired     membership.deactivated
+--   unresolved  membership ended without payment
+--   refunded    refund.created / refund.updated
+--   disputed    dispute.created
+-- Without this, those updates fail with 23514 and the account keeps its old
+-- access. Existing values are kept; NULL stays allowed, as before.
+do $mig$
+declare c record;
+begin
+  for c in
+    select con.conname
+    from pg_constraint con
+    join pg_class rel on rel.oid = con.conrelid
+    join pg_namespace nsp on nsp.oid = rel.relnamespace
+    where nsp.nspname = 'public' and rel.relname = 'profiles'
+      and con.contype = 'c'
+      and pg_get_constraintdef(con.oid) ilike '%subscription_status%'
+  loop
+    execute format('alter table public.profiles drop constraint %I', c.conname);
+  end loop;
+end $mig$;
+
+alter table public.profiles
+  add constraint profiles_subscription_status_check check (
+    subscription_status is null
+    or subscription_status in (
+      'inactive', 'trialing', 'active', 'past_due', 'completed', 'canceling',
+      'canceled', 'expired', 'unresolved', 'refunded', 'disputed'
+    )
+  );
 
 -- 2. new profile columns ---------------------------------------------------
 alter table public.profiles add column if not exists discord_id text;
