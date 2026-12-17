@@ -1,11 +1,13 @@
 // api/cron/nba-grade.js
 // Nightly: settle ungraded logged picks from ESPN box scores so calibration is fed
-// automatically (no manual upload needed). Grades a short backfill window; a game that
-// isn't final yet is simply retried next run. DNP / missing player -> 'void' (excluded
-// from win/loss cohorts). vercel.json: { "path": "/api/cron/nba-grade", "schedule": "0 11 * * *" }
+// automatically (no manual upload needed). Grades every ungraded date before today; a game
+// that isn't final yet is simply retried next run. DNP / missing player on a final game ->
+// 'void' (excluded from win/loss cohorts).
+// Scheduled in vercel.json: { "path": "/api/cron/nba-grade", "schedule": "0 11 * * *" }
 
 import { fetchSchedule, fetchGameSummary } from '../_lib/nba/espnClient.js';
 import { readUngraded, gradeOne, actualForMarket, gradeSide, logConfigured } from '../_lib/nba/propLog.js';
+import { normNbaName } from '../nba/results.js';
 
 const yyyymmdd = (iso) => iso.replace(/-/g, '');
 const isFinal = (status) => /final/i.test(String(status || ''));
@@ -16,25 +18,51 @@ export default async function handler(req, res) {
   }
   if (!logConfigured()) return res.status(500).json({ error: 'prop log not configured' });
   try {
-    const backfill = Number(process.env.NBA_GRADE_BACKFILL_DAYS || 3);
-    const dates = [];
-    for (let i = 1; i <= backfill; i++) dates.push(new Date(Date.now() - i * 86400000).toISOString().slice(0, 10));
+    // Previously only the last NBA_GRADE_BACKFILL_DAYS (default 3) days were checked, so any
+    // pick that missed that window stayed ungraded forever. Now every past ungraded date is
+    // checked; NBA_GRADE_BACKFILL_DAYS still caps it when set.
+    const today = new Date().toISOString().slice(0, 10);
+    const ungraded = (await readUngraded()).filter((p) => p.date && p.date < today);
+    const backfill = Number(process.env.NBA_GRADE_BACKFILL_DAYS || 0);
+    const cutoff = backfill > 0 ? new Date(Date.now() - backfill * 86400000).toISOString().slice(0, 10) : null;
+    const byDate = {};
+    for (const p of ungraded) {
+      if (cutoff && p.date < cutoff) continue;
+      (byDate[p.date] = byDate[p.date] || []).push(p);
+    }
+    const dates = Object.keys(byDate).sort();
     let graded = 0, voided = 0, pending = 0;
     for (const date of dates) {
-      const ungraded = await readUngraded([date]);
-      if (!ungraded.length) continue;
       const schedule = await fetchSchedule(yyyymmdd(date)).catch(() => []);
       const finals = schedule.filter((g) => isFinal(g.status));
+      const allFinal = schedule.length > 0 && finals.length === schedule.length;
       const boxById = {};
+      const boxByName = {};
+      let boxesLoaded = 0;
       for (const g of finals) {
-        try { const sm = await fetchGameSummary(g.eventId); for (const bp of sm.players || []) if (bp.id != null) boxById[String(bp.id)] = bp; } catch { /* skip */ }
+        try {
+          const sm = await fetchGameSummary(g.eventId);
+          boxesLoaded++;
+          for (const bp of sm.players || []) {
+            if (bp.id != null) boxById[String(bp.id)] = bp;
+            if (bp.name) boxByName[normNbaName(bp.name)] = bp;
+          }
+        } catch { /* skip */ }
       }
-      for (const p of ungraded) {
-        const bp = boxById[String(p.player_id)];
-        if (!bp) { pending++; continue; }                 // game not final yet or player absent — retry next run
+      for (const p of byDate[date]) {
+        // Match by ESPN player id, falling back to the normalized name.
+        const bp = (p.player_id != null && boxById[String(p.player_id)]) || (p.player && boxByName[normNbaName(p.player)]) || null;
+        if (!bp) {
+          // Not in any final box yet. If every game that day is final, the player never
+          // appeared -> void; otherwise retry next run.
+          if (allFinal && boxesLoaded === finals.length && Object.keys(boxById).length > 0) {
+            await gradeOne(p.pick_id, 'void', null); voided++;
+          } else pending++;
+          continue;
+        }
         const actual = actualForMarket(p.market, bp);
         if (bp.dnp || actual == null) { await gradeOne(p.pick_id, 'void', actual); voided++; continue; }
-        const result = gradeSide(p.side, actual, p.line);
+        const result = gradeSide(p.side, actual, p.line != null ? Number(p.line) : null);
         if (!result) { pending++; continue; }
         await gradeOne(p.pick_id, result, actual); graded++;
       }

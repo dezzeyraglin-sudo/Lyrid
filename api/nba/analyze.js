@@ -512,7 +512,7 @@ export default async function handler(req, res) {
         tier: c.tier, regime: c.regime, signalsFired: c.signalsFired || c.signals || [],
         engineVersion: 'nba-v4',
       }));
-      if (picks.length) logPicks(picks).catch(() => {});
+      if (picks.length) logPicks(picks).catch((e) => console.warn('[nba prop-log] write failed:', (e && e.message) || e));
     } catch (_) { /* logging never blocks */ }
 
     res.status(200).json({ ...out, profileSource, calibrationFeed: serverGraded.length ? 'server-log' : (postGraded.length ? 'manual-upload' : 'none') });
