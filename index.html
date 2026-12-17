@@ -4615,18 +4615,43 @@
     '</div>';
   }
 
+  // Only touch the DOM when something actually changes: classList.add() on a
+  // class that's already there still fires a MutationObserver record, which
+  // would loop with observePanels() below.
   function gateEl(el, featureKey) {
     if (!el) return;
     var existing = el.querySelector(':scope > .lyrid-gate');
     if (can(featureKey)) {
       if (existing) existing.remove();
-      el.classList.remove('lyrid-gated');
+      if (el.classList.contains('lyrid-gated')) el.classList.remove('lyrid-gated');
       return;
     }
+    var info = feat(featureKey);
+    if (info && info.teaser && el.classList.contains('active')) requestTeaser(featureKey);
     var html = cardHTML(featureKey);
-    if (existing) existing.outerHTML = html;
-    else el.insertAdjacentHTML('afterbegin', html);
-    el.classList.add('lyrid-gated');
+    if (!existing) el.insertAdjacentHTML('afterbegin', html);
+    else if (existing.getAttribute('data-html') !== html) existing.outerHTML = html;
+    var fresh = el.querySelector(':scope > .lyrid-gate');
+    if (fresh) fresh.setAttribute('data-html', html);
+    if (!el.classList.contains('lyrid-gated')) el.classList.add('lyrid-gated');
+  }
+
+  // Teaser boards: the full board normally loads on a button that the gate hides,
+  // so ask the server for today's preview once when the preview card is shown.
+  var requested = {};
+  var TEASER_LOADERS = {
+    'nba.board': function() { var d = document.getElementById('nba-date'); return window.analyzeNba(d && d.value ? d.value : undefined); },
+    'nfl.board': function() { return window.loadNflSlate(); },
+    'wnba.board': function() { return fetch('/api/wnba/slate', { cache: 'no-store' }); }
+  };
+  function requestTeaser(key) {
+    if (requested[key] || teasers[key] || !TEASER_LOADERS[key]) return;
+    requested[key] = true;
+    Promise.resolve().then(TEASER_LOADERS[key]).catch(function() {}).then(function() {
+      setTimeout(function() {
+        if (!teasers[key]) { teasers[key] = { picks: [], total: 0 }; applyAll(); }
+      }, 1500);
+    });
   }
 
   function applyAll() {
@@ -4679,7 +4704,12 @@
   // Re-draw when a gated panel becomes visible (several switchTab versions exist).
   function observePanels() {
     if (!window.MutationObserver) return;
-    var mo = new MutationObserver(function() { if (access) applyAll(); });
+    var busy = false;
+    var mo = new MutationObserver(function() {
+      if (!access || busy) return;
+      busy = true;
+      try { applyAll(); } finally { mo.takeRecords(); busy = false; }
+    });
     Object.keys(TAB_FEATURES).forEach(function(tab) {
       var el = document.getElementById(tab + '-panel');
       if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
