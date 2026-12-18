@@ -13798,6 +13798,7 @@ function importJsonState(text) {
     firstInningBets: parsed.firstInningBets ? Object.keys(parsed.firstInningBets).length : 0,
     pitcherPropBets: parsed.pitcherPropBets ? Object.keys(parsed.pitcherPropBets).length : 0,
     wnbaProps: parsed.wnbaPropHistory ? Object.values(parsed.wnbaPropHistory).reduce((a, d) => a + Object.keys(d || {}).length, 0) : 0,
+    nbaProps: parsed.nbaPropHistory ? Object.values(parsed.nbaPropHistory).reduce((a, d) => a + Object.keys(d || {}).length, 0) : 0,
     wnbaGames: parsed.wnbaGameBets ? Object.keys(parsed.wnbaGameBets).length : 0
   };
 
@@ -13809,6 +13810,7 @@ function importJsonState(text) {
     firstInningBets: state.firstInningBets ? Object.keys(state.firstInningBets).length : 0,
     pitcherPropBets: state.pitcherPropBets ? Object.keys(state.pitcherPropBets).length : 0,
     wnbaProps: state.wnbaPropHistory ? Object.values(state.wnbaPropHistory).reduce((a, d) => a + Object.keys(d || {}).length, 0) : 0,
+    nbaProps: state.nbaPropHistory ? Object.values(state.nbaPropHistory).reduce((a, d) => a + Object.keys(d || {}).length, 0) : 0,
     wnbaGames: state.wnbaGameBets ? Object.keys(state.wnbaGameBets).length : 0
   };
 
@@ -13821,6 +13823,7 @@ function importJsonState(text) {
     `  • YRFI bets: ${incomingCounts.firstInningBets} (current: ${currentCounts.firstInningBets})\n` +
     `  • pitcher bets: ${incomingCounts.pitcherPropBets} (current: ${currentCounts.pitcherPropBets})\n` +
     `  • WNBA props: ${incomingCounts.wnbaProps} (current: ${currentCounts.wnbaProps})\n` +
+    `  • NBA props: ${incomingCounts.nbaProps} (current: ${currentCounts.nbaProps})\n` +
     `  • WNBA game bets: ${incomingCounts.wnbaGames} (current: ${currentCounts.wnbaGames})\n\n` +
     `Choose merge strategy:\n` +
     `  • OK = MERGE (incoming wins on key conflicts)\n` +
@@ -17905,7 +17908,7 @@ function renderHistory() {
     // NBA: record/stats count TAKE (best bets + legacy rows) only; LEAN/AVOID get their own summary.
     const all = historyView === 'nba' ? allRaw.filter(nbaIsTakeRow) : allRaw;
     const nbaVerdictSummary = historyView === 'nba' ? renderNbaVerdictSummary(allRaw) : '';
-    if (all.length === 0) {
+    if (all.length === 0 && !(historyView === 'nba' && allRaw.length > 0)) {
       container.innerHTML = subnavHtml + `<div class="empty"><div class="empty-icon">◌</div><div>No ${sportLbl} predictions tracked yet.<br><br>Predictions are auto-captured when you open the ${sportLbl} tab and load a slate.<br>After games finish, tap ⚡ GRADE ALL (or reopen the app) to score them against actual box scores.</div></div>`;
       return;
     }
@@ -17918,8 +17921,11 @@ function renderHistory() {
     // Only REAL-line props count toward win/loss record; inferred props still
     // contribute MAE. Split so the headline record isn't polluted by shadow lines.
     // NBA logs PrizePicks standard lines as lineSource 'prizepicks' (never 'provided').
-    const realLine = all.filter(e => e.lineSource === 'provided' ||
+    // Shared predicate so the record, the ★ BEST BETS card, the line-source table and the
+    // graded rows all agree on what a real line is (NBA PrizePicks lines are never 'provided').
+    const isRealLine = (e) => !!e && (e.lineSource === 'provided' ||
       (historyView === 'nba' && (e.lineSource === 'prizepicks' || e.lineStatus === 'standard')));
+    const realLine = all.filter(isRealLine);
     const overall = computeWnbaPropStats(realLine);
     const overallMaeAll = computeWnbaPropStats(all);  // MAE across everything
     const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 14);
@@ -17928,7 +17934,7 @@ function renderHistory() {
 
     // Best bets (curated picks) — computed early so the stats bar can show the record.
     const bestBets = all.filter(e => e.isBestBet);
-    const bestBetStats = computeWnbaPropStats(bestBets.filter(e => e.lineSource === 'provided'));
+    const bestBetStats = computeWnbaPropStats(bestBets.filter(isRealLine));
 
     const statsBar = `
       <div class="bb-stats-grid">
@@ -17971,12 +17977,21 @@ function renderHistory() {
     };
 
     // By model tier — the core calibration signal (STRONG should beat NEUTRAL).
-    const byTier = sliceTable('BY MODEL TIER', 'When the model graded this tier, did the prop hit? STRONG/ELITE should outperform NEUTRAL — that\u2019s the signal the tiers are predictive.', [
+    // NBA tiers are uppercase (ELITE / STRONG / LEAN / PROVISIONAL); WNBA tiers are lowercase.
+    const tierOf = (e) => String(e.tier || '').toLowerCase();
+    const tierGroups = historyView === 'nba' ? [
+      { label: 'ELITE', stats: computeWnbaPropStats(realLine.filter(e => tierOf(e) === 'elite')) },
+      { label: 'STRONG', stats: computeWnbaPropStats(realLine.filter(e => tierOf(e) === 'strong')) },
+      { label: 'LEAN', stats: computeWnbaPropStats(realLine.filter(e => tierOf(e) === 'lean' || tierOf(e) === 'solid')) },
+      { label: 'PROVISIONAL', stats: computeWnbaPropStats(realLine.filter(e => tierOf(e) === 'provisional')) },
+      { label: 'UNTIERED', stats: computeWnbaPropStats(realLine.filter(e => !tierOf(e) || tierOf(e) === 'neutral' || tierOf(e) === 'pass')) },
+    ] : [
       { label: 'ELITE', stats: computeWnbaPropStats(realLine.filter(e => e.tier === 'elite')) },
       { label: 'STRONG', stats: computeWnbaPropStats(realLine.filter(e => e.tier === 'strong')) },
       { label: 'SOLID', stats: computeWnbaPropStats(realLine.filter(e => e.tier === 'solid')) },
       { label: 'NEUTRAL', stats: computeWnbaPropStats(realLine.filter(e => e.tier === 'neutral' || !e.tier)) },
-    ]);
+    ];
+    const byTier = sliceTable('BY MODEL TIER', 'When the model graded this tier, did the prop hit? STRONG/ELITE should outperform NEUTRAL — that\u2019s the signal the tiers are predictive.', tierGroups);
 
     // By market — where is the engine sharp vs soft (MAE is the read here).
     const markets = [...new Set(all.map(e => e.market))];
@@ -17986,7 +18001,7 @@ function renderHistory() {
     // Real vs inferred line — sanity check that real-line edges actually win.
     const byLineSource = sliceTable('BY LINE SOURCE', 'Real-line props are graded vs the book; inferred are shadow (MAE only). Real lines should show a meaningful record.', [
       { label: 'REAL BOOK LINE', stats: computeWnbaPropStats(realLine) },
-      { label: 'INFERRED (shadow)', stats: computeWnbaPropStats(all.filter(e => e.lineSource !== 'provided')) },
+      { label: 'INFERRED (shadow)', stats: computeWnbaPropStats(all.filter(e => !isRealLine(e))) },
     ]);
 
     // Opposing-defense REAL vs NEUTRAL — does the defense layer being real help?
@@ -18037,7 +18052,7 @@ function renderHistory() {
       <div class="rollup-tier-note">The model's highest-conviction actionable pick per player (real book line, recommended, not PASS). Auto-logged on slate load, graded after games finish.</div>
       ${bestBetsPending.length ? `<div style="font-size:10px;letter-spacing:0.1em;color:var(--accent);font-weight:600;margin:8px 0 4px">LIVE / UNGRADED</div>${bestBetsPending.slice(0, 20).map(bestBetRow).join('')}` : ''}
       ${bestBetsGraded.length ? `<div style="font-size:10px;letter-spacing:0.1em;color:var(--dim);font-weight:600;margin:12px 0 4px">GRADED</div>${bestBetsGraded.slice(0, 30).map(bestBetRow).join('')}` : ''}
-    ` : `<h3 class="rollup-section-title">★ BEST BETS</h3><div class="empty" style="padding:20px"><div>No best bets logged yet.<br><br>Best bets auto-log when you load a WNBA slate — the model's strongest actionable pick per player (real book line, recommended). They grade automatically after games finish.</div></div>`;
+    ` : `<h3 class="rollup-section-title">★ BEST BETS</h3><div class="empty" style="padding:20px"><div>No best bets logged yet.<br><br>Best bets auto-log when you load a ${sportLbl} slate — the model's strongest actionable pick per player (real book line, recommended). They grade automatically after games finish.</div></div>`;
 
     // Recent graded entries (most recent first).
     const recentEntries = all.filter(e => e.graded).sort((a,b) => (b.date+b.player).localeCompare(a.date+a.player)).slice(0, 40);
@@ -18054,7 +18069,7 @@ function renderHistory() {
           <div style="font-size:11px;color:var(--dim);margin-top:3px;font-variant-numeric:tabular-nums">
             ${esc(e.lean)} ${e.line} · proj <b style="color:var(--ink)">${e.projection}</b> · actual <b style="color:var(--ink)">${e.actual ?? '—'}</b> ${errStr ? `· err ${errStr}` : ''}
             ${e.tier ? ` · <span style="text-transform:uppercase">${esc(e.tier)}</span>` : ''}
-            ${e.lineSource !== 'provided' ? ' · <span style="opacity:0.7">inferred</span>' : ''}
+            ${!isRealLine(e) ? ' · <span style="opacity:0.7">inferred</span>' : ''}
           </div>
           <div style="font-size:10px;color:var(--dim);margin-top:2px">${esc(e.date)} · ${esc(e.team || '')} vs ${esc(e.opponent || '')}</div>
         </div>`;
@@ -18063,7 +18078,7 @@ function renderHistory() {
     container.innerHTML = subnavHtml + statsBar + bestBetsSection + nbaVerdictSummary + byTier + byMarket + byLineSource + byDefense
       + `<h3 class="rollup-section-title">ALL GRADED PROPS</h3>`
       + (entryRows || `<div class="empty" style="padding:20px"><div>No graded props yet. Tap ⚡ GRADE ALL after games finish.</div></div>`)
-      + `<div class="rollup-footnote">Best bets and all props auto-capture when you load a WNBA slate, and grade against real box scores. Win/loss counts only REAL-line props; inferred-line props track projection error (MAE). Calibration sharpens with volume — aim for 30+ graded per slice before trusting it.</div>`;
+      + `<div class="rollup-footnote">Best bets and all props auto-capture when you load a ${sportLbl} slate, and grade against real box scores. Win/loss counts only REAL-line props; inferred-line props track projection error (MAE). Calibration sharpens with volume — aim for 30+ graded per slice before trusting it.</div>`;
     return;
   }
 
@@ -19782,6 +19797,11 @@ function importBackup(event) {
           gameLineBets: imp.gameLineBets || {},
           firstInningBets: imp.firstInningBets || {},
           projectionAudit: imp.projectionAudit || {},
+          pitcherPropBets: imp.pitcherPropBets || {},
+          wnbaPropHistory: imp.wnbaPropHistory || {},
+          wnbaGameBets: imp.wnbaGameBets || {},
+          nbaPropHistory: imp.nbaPropHistory || {},
+          nflPropHistory: imp.nflPropHistory || {},
           secretFilter: imp.secretFilter || { enabled: false }
         };
         saveState();
@@ -19823,6 +19843,17 @@ function importBackup(event) {
           Object.entries(imp.bestBetHistory[date]).forEach(([id, entry]) => {
             if (!state.bestBetHistory[date][id]) { state.bestBetHistory[date][id] = entry; mergedBets++; }
           });
+        });
+        // Prop/game histories are nested by date → merge each date so existing days aren't wiped.
+        ['wnbaPropHistory', 'nbaPropHistory', 'nflPropHistory'].forEach(store => {
+          if (!imp[store] || typeof imp[store] !== 'object') return;
+          state[store] = state[store] || {};
+          Object.entries(imp[store]).forEach(([d, entries]) => {
+            if (entries && typeof entries === 'object') state[store][d] = Object.assign({}, entries, state[store][d] || {});
+          });
+        });
+        ['wnbaGameBets', 'pitcherPropBets', 'gameLineBets', 'firstInningBets', 'projectionAudit'].forEach(store => {
+          if (imp[store] && typeof imp[store] === 'object') state[store] = Object.assign({}, imp[store], state[store] || {});
         });
         if (imp.notes && imp.notes !== state.notes) state.notes = (state.notes?state.notes+'\n\n--- IMPORTED ---\n':'') + imp.notes;
         saveState();
@@ -25666,8 +25697,16 @@ async function analyzeNba(date) {
       };
     }
     try { if (window.LyridParlayBridge) window.LyridParlayBridge.pushNba(out.candidates); } catch (_) {}
-    logNbaBestBets(out.candidates);
-    try { logNbaVerdicts(out); } catch (vErr) { console.warn('[nba verdicts] log failed', vErr && vErr.message); }
+    // A paywalled free preview comes back hollow (candidates/players emptied), so there is
+    // nothing to log. Don't treat it as a slate; surface why nothing was captured.
+    const nbaTeaser = !!(out && out.paywall && out.paywall.teaser);
+    if (nbaTeaser) {
+      console.warn('[nba analyze] free preview response (paywall teaser) — analyzed picks not logged to NBA history');
+      if (st) st.textContent = 'Preview only — sign in with Member/Pro to load and track the full board';
+    } else {
+      logNbaBestBets(out.candidates);
+      try { logNbaVerdicts(out); } catch (vErr) { console.warn('[nba verdicts] log failed', vErr && vErr.message); }
+    }
     try {
       console.log('[nba analyze]', {
         playerCards: out.playerCards ? out.playerCards.length : 0,
