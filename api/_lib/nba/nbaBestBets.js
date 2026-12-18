@@ -33,10 +33,23 @@ export function isListedOut(mp) {
   return false;
 }
 
+// A player listed Doubtful gets a 50% minutes haircut, so his projection collapses
+// and the under can show a big fake edge. He must never be a bet either (he either
+// sits and voids, or plays closer to normal minutes). Bet cutoffs are unchanged.
+export function isListedDoubtful(mp) {
+  const d = mp?.minutes?.flags?.designation;
+  if (d && String(d).toLowerCase() === 'doubtful') return true;
+  const st = mp?.injuryStatus || mp?.availability?.status;
+  if (st && String(st).trim().toLowerCase() === 'doubtful') return true;
+  if (mp?.availability && mp.availability.available === false && /^doubtful$/i.test(String(mp.availability.raw || ''))) return true;
+  return false;
+}
+
 function rowFromVerdict(mp, market, ln, v) {
   const tier = provisionalTier(v.edge);
   const listedOut = isListedOut(mp);
-  const isBet = !listedOut && v.lean !== 'pass' && tier !== 'PASS';
+  const listedDoubtful = !listedOut && isListedDoubtful(mp);
+  const isBet = !listedOut && !listedDoubtful && v.lean !== 'pass' && tier !== 'PASS';
   const why = [...new Set([...minutesReasons(mp), ...(v.reasons || [])])];
   const dist = v.distribution || {};
 
@@ -76,7 +89,8 @@ function rowFromVerdict(mp, market, ln, v) {
     riskExplanation: v.riskExplanation || '',
     injuryFlag: v.injuryFlag || null,
     listedOut,
-    designation: listedOut ? 'out' : ((mp.minutes && mp.minutes.flags && mp.minutes.flags.designation) || null),
+    listedDoubtful,
+    designation: listedOut ? 'out' : listedDoubtful ? 'doubtful' : ((mp.minutes && mp.minutes.flags && mp.minutes.flags.designation) || null),
     lean: v.lean,
     flags: v.schemeFlags || {},
   };
@@ -248,6 +262,7 @@ export function toCandidates(ranked, data = {}) {
     riskExplanation: r.riskExplanation,
     injuryFlag: r.injuryFlag,
     listedOut: !!r.listedOut,
+    listedDoubtful: !!r.listedDoubtful,
     designation: r.designation || null,
     lean: r.lean,
     ...data,

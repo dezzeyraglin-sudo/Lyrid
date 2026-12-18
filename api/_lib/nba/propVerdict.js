@@ -28,12 +28,17 @@ export function riskOf(r) {
   const f = r.schemeFlags || r.flags || {};
   const desigMatch = why.match(/injury designation: ([a-z-]+)/);
   const designation = desigMatch ? desigMatch[1] : (r.designation && r.designation !== 'available' ? String(r.designation).toLowerCase() : null);
+  // Out / Doubtful rows are blocked from TAKE (Out wins if both).
+  const out = designation === 'out' || r.listedOut === true
+    || /^out$/i.test(String(r.injuryStatus || '').trim())
+    || /\bout\b/.test(String(r.injuryFlag || '').toLowerCase());
   return {
-    out: designation === 'out' || r.listedOut === true
-      || /^out$/i.test(String(r.injuryStatus || '').trim())
-      || /\bout\b/.test(String(r.injuryFlag || '').toLowerCase()),
+    out,
+    doubtful: !out && (designation === 'doubtful' || r.listedDoubtful === true
+      || /^doubtful$/i.test(String(r.injuryStatus || '').trim())
+      || /\bdoubtful\b/.test(String(r.injuryFlag || '').toLowerCase())),
     designation,
-    injuryUncertain: !!designation && designation !== 'out' && designation !== 'available' && designation !== 'probable',
+    injuryUncertain: !!designation && designation !== 'out' && designation !== 'doubtful' && designation !== 'available' && designation !== 'probable',
     // Display read: prefer the card's display-only minutes-risk assessment
     // (cardInfo.minutesRisk) over the engine's broad schemeFlags.minutesRisk,
     // which fires on every back-to-back / bench role / team change.
@@ -82,6 +87,11 @@ export function assignVerdict(r) {
     return { verdict: 'AVOID', verdictSide: side, verdictReason: 'Listed out' };
   }
 
+  // Listed doubtful likewise beats a stale isBet: true.
+  if (risk.doubtful) {
+    return { verdict: 'AVOID', verdictSide: side, verdictReason: 'Listed doubtful' };
+  }
+
   if (r.isBet) {
     const bits = [gapPhrase(side, proj, line), contextPhrase(r, side)].filter(Boolean);
     return { verdict: 'TAKE', verdictSide: side, verdictReason: bits.slice(0, 2).join(' · ') || 'Best bet on the board' };
@@ -90,6 +100,7 @@ export function assignVerdict(r) {
   // Hard data risks -> AVOID the side you'd be tempted to play.
   let riskReason = null;
   if (risk.out) riskReason = 'Listed out';
+  else if (risk.doubtful) riskReason = 'Listed doubtful';
   else if (risk.injuryUncertain) riskReason = 'Injury status uncertain (' + risk.designation + ')';
   else if (risk.forcedPass) riskReason = 'Too many risk factors';
   else if (risk.demoted) riskReason = 'This prop type has been hard to beat lately';
