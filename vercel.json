@@ -44,6 +44,14 @@
     {
       "path": "/api/cron/nba-grade",
       "schedule": "0 11 * * *"
+    },
+    {
+      "path": "/api/cron/post-nba-results",
+      "schedule": "30 11 * * *"
+    },
+    {
+      "path": "/api/cron/post-nba-results",
+      "schedule": "30 12 * * *"
     }
   ],
   "rewrites": [
