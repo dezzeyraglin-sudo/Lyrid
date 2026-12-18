@@ -91,4 +91,38 @@ export function gradeSide(side, actual, line) {
   return (side === 'over') === over ? 'win' : 'loss';
 }
 
-export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, actualForMarket, gradeSide };
+// ---------- results wrap-up reads (api/cron/post-nba-results.js) ----------
+// Unlike the calibration readers above, these report failures instead of
+// returning [] so the wrap-up never mistakes a read error for "no picks".
+// Pages through PostgREST's row cap.
+async function readAll(query) {
+  if (!logConfigured()) return { ok: false, rows: [], error: 'prop log not configured' };
+  const rows = [];
+  const page = 1000;
+  for (let offset = 0; offset < 50000; offset += page) {
+    let res;
+    try {
+      res = await fetch(`${BASE}/rest/v1/${TABLE}?${query}&limit=${page}&offset=${offset}`, { headers: h() });
+    } catch (e) {
+      return { ok: false, rows: [], error: String((e && e.message) || e) };
+    }
+    if (!res.ok) return { ok: false, rows: [], error: `prop-log read ${res.status}` };
+    const batch = (await res.json().catch(() => null));
+    if (!Array.isArray(batch)) return { ok: false, rows: [], error: 'prop-log read bad json' };
+    rows.push(...batch);
+    if (batch.length < page) break;
+  }
+  return { ok: true, rows };
+}
+
+// Every logged row for one slate date (graded or not).
+export async function readRowsForDate(date) {
+  return readAll(`select=pick_id,date,player,player_id,market,side,line,result,actual&date=eq.${encodeURIComponent(date)}&order=pick_id.asc`);
+}
+
+// Settled rows (win/loss/push/void) on or before a date, for the rolling record.
+export async function readSettledThrough(date) {
+  return readAll(`select=date,result&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
+}
+
+export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, actualForMarket, gradeSide, readRowsForDate, readSettledThrough };
