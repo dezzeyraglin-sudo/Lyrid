@@ -21,9 +21,22 @@ function minutesReasons(mp) {
   return r;
 }
 
+// A player listed Out has his minutes zeroed (designation haircut 0, clamped to the
+// minutes floor), so his projection collapses and the under shows a giant fake edge.
+// He must never be a bet. Bet cutoffs themselves are unchanged.
+export function isListedOut(mp) {
+  const d = mp?.minutes?.flags?.designation;
+  if (d && String(d).toLowerCase() === 'out') return true;
+  const st = mp?.injuryStatus || mp?.availability?.status;
+  if (st && String(st).trim().toLowerCase() === 'out') return true;
+  if (mp?.availability && mp.availability.available === false && /^out$/i.test(String(mp.availability.raw || ''))) return true;
+  return false;
+}
+
 function rowFromVerdict(mp, market, ln, v) {
   const tier = provisionalTier(v.edge);
-  const isBet = v.lean !== 'pass' && tier !== 'PASS';
+  const listedOut = isListedOut(mp);
+  const isBet = !listedOut && v.lean !== 'pass' && tier !== 'PASS';
   const why = [...new Set([...minutesReasons(mp), ...(v.reasons || [])])];
   const dist = v.distribution || {};
 
@@ -62,6 +75,8 @@ function rowFromVerdict(mp, market, ln, v) {
     weakestStat: v.weakestStat || market,
     riskExplanation: v.riskExplanation || '',
     injuryFlag: v.injuryFlag || null,
+    listedOut,
+    designation: listedOut ? 'out' : ((mp.minutes && mp.minutes.flags && mp.minutes.flags.designation) || null),
     lean: v.lean,
     flags: v.schemeFlags || {},
   };
@@ -232,6 +247,8 @@ export function toCandidates(ranked, data = {}) {
     schemeUnderFactors: r.schemeUnderFactors,
     riskExplanation: r.riskExplanation,
     injuryFlag: r.injuryFlag,
+    listedOut: !!r.listedOut,
+    designation: r.designation || null,
     lean: r.lean,
     ...data,
   }));

@@ -29,7 +29,9 @@ export function riskOf(r) {
   const desigMatch = why.match(/injury designation: ([a-z-]+)/);
   const designation = desigMatch ? desigMatch[1] : (r.designation && r.designation !== 'available' ? String(r.designation).toLowerCase() : null);
   return {
-    out: designation === 'out' || /\bout\b/.test(String(r.injuryFlag || '').toLowerCase()),
+    out: designation === 'out' || r.listedOut === true
+      || /^out$/i.test(String(r.injuryStatus || '').trim())
+      || /\bout\b/.test(String(r.injuryFlag || '').toLowerCase()),
     designation,
     injuryUncertain: !!designation && designation !== 'out' && designation !== 'available' && designation !== 'probable',
     // Display read: prefer the card's display-only minutes-risk assessment
@@ -74,6 +76,11 @@ export function assignVerdict(r) {
   const leanSide = String(r.lean || '').toLowerCase();
   const projAgrees = proj == null || line == null || (side === 'over' ? proj > line : proj < line);
   const risk = riskOf(r);
+
+  // Listed out beats everything, even a stale row that still carries isBet: true.
+  if (risk.out) {
+    return { verdict: 'AVOID', verdictSide: side, verdictReason: 'Listed out' };
+  }
 
   if (r.isBet) {
     const bits = [gapPhrase(side, proj, line), contextPhrase(r, side)].filter(Boolean);

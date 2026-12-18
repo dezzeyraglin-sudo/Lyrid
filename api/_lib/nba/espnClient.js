@@ -83,6 +83,28 @@ function athleteIdFrom(ath) {
   return m ? m[1] : null;
 }
 
+// ESPN's /injuries `status` is coarse and lags its own game-status note. A player
+// ESPN's note calls questionable / probable / doubtful / GTD for his NEXT game can
+// still carry status "Out" from the previous game he missed (e.g. Payton Pritchard,
+// 2026-12-18: status "Out", fantasyStatus "GTD", note "listed as questionable ahead
+// of Friday's game"). Reading only `status` zeroed his minutes (haircut 0) and made a
+// fake under. When status is "Out" but the note gives a game-status word and does NOT
+// say he is out, trust the note. Notes that say ruled out / won't play / listed as out
+// keep "Out". Non-"Out" statuses are never changed here.
+const NOTE_OUT = /\b(ruled out|won'?t play|will not play|is out|listed as out|out for|sidelined|won'?t return)\b/i;
+const NOTE_STATUS = [
+  [/\bprobable\b/i, 'Probable'],
+  [/\bdoubtful\b/i, 'Doubtful'],
+  [/\b(questionable|game[- ]time decision|gtd)\b/i, 'Questionable'],
+];
+export function reconcileInjuryStatus(status, note) {
+  if (String(status || '').trim().toLowerCase() !== 'out') return status ?? null;
+  const c = String(note || '');
+  if (!c || NOTE_OUT.test(c)) return status;
+  for (const [re, label] of NOTE_STATUS) if (re.test(c)) return label;
+  return status;
+}
+
 // availability classifier for the injury feed (factors 3 & 4)
 export function isAvailable(status) {
   if (!status) return true;
@@ -234,8 +256,9 @@ export async function fetchInjuries() {
         team: it.athlete?.team?.abbreviation ?? g.displayName ?? null,
         athleteId: athleteIdFrom(it.athlete),
         name: it.athlete?.displayName ?? null,
-        status: it.status ?? null,                       // 'Out' | 'Day-To-Day' | ...
-        available: isAvailable(it.status),
+        status: reconcileInjuryStatus(it.status ?? null, it.shortComment), // 'Out' | 'Day-To-Day' | ... (note-reconciled)
+        espnStatus: it.status ?? null,                   // raw ESPN status before note reconciliation
+        available: isAvailable(reconcileInjuryStatus(it.status ?? null, it.shortComment)),
         type: it.type?.description ?? it.type?.name ?? null,
         detail: it.shortComment ?? null,
         date: it.date ?? null,
