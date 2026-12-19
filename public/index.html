@@ -4222,6 +4222,19 @@
       Status: <span id="sfActiveIndicator">—</span>
     </div>
   </div>
+
+  <hr class="divider">
+
+  <!-- Help & Support (Contact Us) -->
+  <h2>Help &amp; Support</h2>
+  <div class="hint-box">Ran into a bug, have a billing question, or need help with your account? Reach out and we&#8217;ll get back to you.</div>
+  <div class="lyrid-support" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:4px 0 8px">
+    <a class="lyrid-btn primary" href="mailto:LyridAnalytics@outlook.com?subject=Lyrid%20Support" style="text-decoration:none">Contact Us</a>
+    <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;font-family:var(--font-sans);font-size:13px;color:var(--text-secondary)">
+      <span id="lyridSupportEmail" style="user-select:all">LyridAnalytics@outlook.com</span>
+      <button type="button" class="lyrid-btn secondary sm" id="lyridCopySupportEmail" onclick="lyridCopySupportEmail(this)" aria-live="polite">Copy email</button>
+    </span>
+  </div>
 </div>
 
 <!-- PICK MODAL -->
@@ -27033,7 +27046,47 @@ function renderNbaBoard(out) {
   <a href="/results" style="color:var(--text-secondary);text-decoration:none">Verified results</a>
   <a href="/mlb-player-props" style="color:var(--text-secondary);text-decoration:none">MLB player props</a>
   <a href="/wnba-player-props" style="color:var(--text-secondary);text-decoration:none">WNBA player props</a>
+  <span class="lyrid-footer-help" style="color:var(--text-muted)">Need help? <a href="mailto:LyridAnalytics@outlook.com?subject=Lyrid%20Support" style="color:var(--brand-primary);text-decoration:none;font-weight:500">Contact Us</a></span>
   <span style="color:var(--text-muted)">21+ | Bet responsibly.</span>
 </footer>
+<script>
+// Contact Us — one-click copy of the support email (falls back for browsers without navigator.clipboard)
+function lyridCopySupportEmail(btn) {
+  var email = 'LyridAnalytics@outlook.com';
+  var confirmCopied = function () {
+    if (!btn) return;
+    var prev = btn.getAttribute('data-label') || btn.textContent;
+    btn.setAttribute('data-label', prev);
+    btn.textContent = 'Copied!';
+    clearTimeout(btn._lyridCopyTimer);
+    btn._lyridCopyTimer = setTimeout(function () { btn.textContent = prev; }, 1800);
+  };
+  var fallback = function () {
+    var ok = false;
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = email;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) { ok = false; }
+    if (ok) { confirmCopied(); return; }
+    try {
+      var el = document.getElementById('lyridSupportEmail');
+      if (el && window.getSelection) { var r = document.createRange(); r.selectNodeContents(el); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+    } catch (e2) {}
+    if (btn) btn.textContent = 'Select & copy';
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(email).then(confirmCopied).catch(fallback);
+  } else {
+    fallback();
+  }
+}
+</script>
 </body>
 </html>
