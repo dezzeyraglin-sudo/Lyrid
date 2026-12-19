@@ -499,7 +499,7 @@ export async function analyzeSlate(io) {
 export default async function handler(req, res) {
   // Paywall: Member+ get the full board; free visitors get the top picks only.
   const gate = await paywall(req, res, 'nba.board', {
-    teaser: (b) => ({ picks: nbaPlaysFromAnalysis(b).plays, total: (b.candidates || []).filter((c) => c && c.isBet).length }),
+    teaser: (b) => ({ picks: nbaPlaysFromAnalysis(b).plays, total: (b.candidates || []).filter((c) => c && c.isBet && String(c.verdict || c.action || '').trim().toUpperCase() !== 'AVOID').length }),
   });
   if (gate.done) return;
   try {

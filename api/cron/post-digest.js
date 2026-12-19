@@ -24,6 +24,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 import { buildServerDigest } from '../_lib/digest/serverDigest.js';
+import { lockFreeSamples } from '../_lib/freeSampleLog.js';
 
 const TIER_COLOR = { elite: 16742973, platinum: 6740200, gold: 13041469, verified: 6740200 };
 const POST_HOUR = 12;      // noon Central
@@ -152,7 +153,15 @@ export default async function handler(req, res) {
     }
   }
   const sports = generated ? generated.sports : undefined;
-  log('digest_built', { date, central_hour: hour, source, plays: plays.length, sports, db });
+  let freeSamplesLocked = 0;
+  if (!dry && generated && generated.freeSamples && Array.isArray(generated.freeSamples.nba) && generated.freeSamples.nba.length) {
+    try {
+      freeSamplesLocked = await lockFreeSamples({ date, sport: 'nba', picks: generated.freeSamples.nba });
+    } catch (e) {
+      log('free_sample_lock_error', { date, error: String(e?.message || e) });
+    }
+  }
+  log('digest_built', { date, central_hour: hour, source, plays: plays.length, free_samples_locked: freeSamplesLocked, sports, db });
 
   if (dry) {
     return res.status(200).json({
@@ -207,6 +216,6 @@ export default async function handler(req, res) {
 
   log(anySent ? 'posted' : 'post_failed', { date, source, plays: plays.length, channels, dedup });
   return res.status(anySent ? 200 : 502).json({
-    date, central_hour: hour, catch_up: hour !== POST_HOUR, source, plays: plays.length, sports, channels, dedup, db,
+    date, central_hour: hour, catch_up: hour !== POST_HOUR, source, plays: plays.length, free_samples_locked: freeSamplesLocked, sports, channels, dedup, db,
   });
 }

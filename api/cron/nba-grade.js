@@ -8,6 +8,7 @@
 import { fetchSchedule, fetchGameSummary } from '../_lib/nba/espnClient.js';
 import { readUngraded, gradeOne, actualForMarket, gradeSide, logConfigured } from '../_lib/nba/propLog.js';
 import { normNbaName } from '../nba/results.js';
+import { readUngradedFreeSamples, gradeFreeSamplesForDate } from '../_lib/freeSampleLog.js';
 
 const yyyymmdd = (iso) => iso.replace(/-/g, '');
 const isFinal = (status) => /final/i.test(String(status || ''));
@@ -30,8 +31,17 @@ export default async function handler(req, res) {
       if (cutoff && p.date < cutoff) continue;
       (byDate[p.date] = byDate[p.date] || []).push(p);
     }
-    const dates = Object.keys(byDate).sort();
+    // Also fetch any ungraded Free-sample snapshots (best-effort; returns [] if table missing).
+    const ungradedFree = await readUngradedFreeSamples({ sport: 'nba', beforeDate: today }).catch(() => []);
+    const freeByDate = {};
+    for (const f of ungradedFree) {
+      if (!f || !f.date || f.date >= today) continue;
+      if (cutoff && f.date < cutoff) continue;
+      (freeByDate[f.date] = freeByDate[f.date] || []).push(f);
+    }
+    const dates = Array.from(new Set([...Object.keys(byDate), ...Object.keys(freeByDate)])).sort();
     let graded = 0, voided = 0, pending = 0;
+    let freeGraded = 0, freeVoided = 0, freePending = 0;
     for (const date of dates) {
       const schedule = await fetchSchedule(yyyymmdd(date)).catch(() => []);
       const finals = schedule.filter((g) => isFinal(g.status));
@@ -49,7 +59,7 @@ export default async function handler(req, res) {
           }
         } catch { /* skip */ }
       }
-      for (const p of byDate[date]) {
+      for (const p of (byDate[date] || [])) {
         // Match by ESPN player id, falling back to the normalized name.
         const bp = (p.player_id != null && boxById[String(p.player_id)]) || (p.player && boxByName[normNbaName(p.player)]) || null;
         if (!bp) {
@@ -66,8 +76,29 @@ export default async function handler(req, res) {
         if (!result) { pending++; continue; }
         await gradeOne(p.pick_id, result, actual); graded++;
       }
+      if ((freeByDate[date] || []).length) {
+        try {
+          const allBoxesReady = allFinal && boxesLoaded === finals.length && Object.keys(boxById).length > 0;
+          const fr = await gradeFreeSamplesForDate({
+            date,
+            sport: 'nba',
+            rows: freeByDate[date],
+            boxById,
+            boxByName,
+            allFinal: allBoxesReady,
+          });
+          freeGraded += fr.graded;
+          freeVoided += fr.voided;
+          freePending += fr.pending;
+        } catch (fe) {
+          console.warn('[nba-grade] free_sample_log grading failed:', (fe && fe.message) || fe);
+        }
+      }
     }
-    res.status(200).json({ ok: true, graded, voided, pending, dates });
+    res.status(200).json({
+      ok: true, graded, voided, pending, dates,
+      freeSamples: { graded: freeGraded, voided: freeVoided, pending: freePending },
+    });
   } catch (e) {
     res.status(500).json({ error: String((e && e.message) || e) });
   }

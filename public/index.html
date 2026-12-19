@@ -299,6 +299,19 @@
   .lyrid-gate-btn.is-secondary{background:transparent;color:var(--text-primary, #fff);border:0.5px solid var(--border-hairline, rgba(255,255,255,0.25))}
   .lyrid-gate-note{font-size:11px;color:var(--text-secondary, #aab);margin:6px 0 0}
   .lyrid-gate-legal{font-size:11px;font-weight:700;color:var(--text-secondary, #aab);margin:10px 0 0;letter-spacing:0.04em}
+  .lyrid-gate-record{max-width:460px;margin:0 auto 16px;padding:12px 14px;border-radius:var(--radius-md, 10px);background:var(--surface-muted, rgba(255,255,255,0.04));border:0.5px solid var(--border-hairline, rgba(255,255,255,0.12));text-align:left}
+  .lyrid-gate-rec-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .lyrid-gate-rec-lbl{font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--text-secondary, #aab)}
+  .lyrid-gate-rec-val{font-size:14px;font-weight:700;color:var(--text-primary, #fff);font-variant-numeric:tabular-nums}
+  .lyrid-gate-rec-date{font-size:11px;color:var(--text-secondary, #aab);margin:8px 0 6px}
+  .lyrid-gate-rec-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+  .lyrid-gate-rec-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-primary, #fff);font-variant-numeric:tabular-nums}
+  .lyrid-gate-rec-pick{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lyrid-gate-rec-pick span{color:var(--text-secondary, #aab)}
+  .lyrid-gate-rec-badge{flex-shrink:0;font-size:10px;font-weight:700;letter-spacing:0.05em;padding:2px 7px;border-radius:999px;text-transform:uppercase}
+  .lyrid-gate-rec-badge.is-win{background:rgba(91,191,122,0.18);color:#5bbf7a}
+  .lyrid-gate-rec-badge.is-loss{background:rgba(224,128,128,0.16);color:#e08080}
+  .lyrid-gate-rec-badge.is-push,.lyrid-gate-rec-badge.is-void{background:rgba(255,255,255,0.08);color:var(--text-secondary, #aab)}
   .lyrid-auth-user-btn{
     display:inline-flex;
     align-items:center;
@@ -4548,6 +4561,9 @@
   'use strict';
   var access = null;
   var teasers = {};   // feature -> { picks, total, label }
+  var freeRecords = {};         // feature -> /api/free-sample-record payload
+  var freeRecordRequested = {}; // feature -> true once requested
+  var RECORD_SPORTS = { 'nba.board': 'nba' };
   var TAB_FEATURES = { nba: 'nba.board', nfl: 'nfl.board', wnba: 'wnba.board', tennis: 'tennis', cs2: 'cs2' };
   var SPORT_NAMES = { 'nba.board': 'NBA', 'nfl.board': 'NFL', 'wnba.board': 'WNBA' };
 
@@ -4579,6 +4595,53 @@
     return { html: out.join(''), price: plan ? plan.price : '' , blurb: plan ? plan.blurb : '' };
   }
 
+  function freeRecordHTML(featureKey) {
+    var rec = freeRecords[featureKey];
+    if (!rec || !rec.totalGraded || rec.totalGraded <= 0) return '';
+    var wl = rec.wins + '-' + rec.losses + (rec.pushes ? '-' + rec.pushes : '');
+    var pctStr = (rec.showHitRate && rec.hitRate != null) ? ' \u00b7 ' + (rec.hitRate * 100).toFixed(1) + '%' : '';
+    var latest = '';
+    if (rec.latestDate && Array.isArray(rec.latestPicks) && rec.latestPicks.length) {
+      var rows = rec.latestPicks.map(function(p) {
+        var sideLbl = p.side === 'under' ? 'U' : (p.side === 'over' ? 'O' : '');
+        var mkt = p.marketLabel || p.market || '';
+        var statStr = p.result === 'void'
+          ? 'Void'
+          : (p.line != null && p.actual != null ? (sideLbl + p.line + ' ' + mkt + ' \u2192 ' + p.actual) : (sideLbl + (p.line != null ? p.line : '') + ' ' + mkt));
+        var badgeLbl = p.result === 'win' ? 'W' : (p.result === 'loss' ? 'L' : (p.result === 'push' ? 'P' : 'VOID'));
+        var badgeCls = 'is-' + (p.result || 'void');
+        return '<li class="lyrid-gate-rec-row">' +
+          '<span class="lyrid-gate-rec-pick"><b>' + esc(p.player) + '</b> <span>' + esc(statStr.trim()) + '</span></span>' +
+          '<span class="lyrid-gate-rec-badge ' + esc(badgeCls) + '">' + esc(badgeLbl) + '</span>' +
+        '</li>';
+      }).join('');
+      latest = '<div class="lyrid-gate-rec-date">Latest graded (' + esc(rec.latestDate) + ')</div>' +
+        '<ul class="lyrid-gate-rec-list">' + rows + '</ul>';
+    }
+    return '<div class="lyrid-gate-record">' +
+      '<div class="lyrid-gate-rec-head">' +
+        '<span class="lyrid-gate-rec-lbl">Verified Free Picks Record</span>' +
+        '<span class="lyrid-gate-rec-val">' + esc(wl + pctStr) + '</span>' +
+      '</div>' +
+      latest +
+    '</div>';
+  }
+
+  function requestFreeRecord(key) {
+    var sport = RECORD_SPORTS[key];
+    if (!sport || freeRecordRequested[key]) return;
+    freeRecordRequested[key] = true;
+    fetch('/api/free-sample-record?sport=' + encodeURIComponent(sport), { cache: 'no-store' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(data) {
+        if (data && data.ok && data.totalGraded > 0) {
+          freeRecords[key] = data;
+          applyAll();
+        }
+      })
+      .catch(function() {});
+  }
+
   function cardHTML(featureKey, opts) {
     opts = opts || {};
     var f = feat(featureKey) || { requiredTier: opts.requiredTier || 'member', label: opts.label || 'This feature', teaser: false };
@@ -4608,6 +4671,7 @@
       '<p class="lyrid-gate-eyebrow">' + esc(need) + (b.price ? ' \u00b7 ' + esc(b.price) : '') + '</p>' +
       '<p class="lyrid-gate-title">' + head + '</p>' +
       picks +
+      freeRecordHTML(featureKey) +
       '<p class="lyrid-gate-sub">' + sub + '</p>' +
       '<div class="lyrid-gate-actions">' + b.html + '</div>' +
       '<p class="lyrid-gate-note">Bought on Whop? Sign in with the Discord account that uses the same email as your Whop purchase, and access turns on automatically.</p>' +
@@ -4627,7 +4691,7 @@
       return;
     }
     var info = feat(featureKey);
-    if (info && info.teaser && el.classList.contains('active')) requestTeaser(featureKey);
+    if (info && info.teaser && el.classList.contains('active')) { requestTeaser(featureKey); requestFreeRecord(featureKey); }
     var html = cardHTML(featureKey);
     if (!existing) el.insertAdjacentHTML('afterbegin', html);
     else if (existing.getAttribute('data-html') !== html) existing.outerHTML = html;

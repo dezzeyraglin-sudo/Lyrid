@@ -19,6 +19,8 @@
 //   { sport, market, matchup, lean, tier, confidence, sample_n }
 // -----------------------------------------------------------------------------
 
+import { FREE_TEASER } from '../access-config.js';
+
 const MAX_PLAYS = 8;
 const BANNED = /\b(guarantee[sd]?|locks?)\b/i;
 
@@ -69,9 +71,16 @@ function clean(plays) {
     !BANNED.test([p.lean, p.matchup, p.tier, p.market].filter(Boolean).join(' ')));
 }
 
+const nk = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+export function isAvoidCandidate(c) {
+  if (!c) return false;
+  return String(c.verdict || c.action || '').trim().toUpperCase() === 'AVOID';
+}
+
 export function nbaPlaysFromAnalysis(out) {
   const cands = Array.isArray(out?.candidates) ? out.candidates : [];
-  const bets = cands.filter(c => c && c.isBet === true && c.player && c.line != null &&
+  const bets = cands.filter(c => c && c.isBet === true && !isAvoidCandidate(c) && c.player && c.line != null &&
     String(c.lean || c.side || '').toLowerCase() !== 'pass');
   bets.sort((a, b) => {
     const ta = NBA_TIER_RANK[String(a.engineTier || a.tier || '').toUpperCase()] ?? 5;
@@ -79,22 +88,41 @@ export function nbaPlaysFromAnalysis(out) {
     if (ta !== tb) return ta - tb;
     return (Number(b.edge) || 0) - (Number(a.edge) || 0);
   });
-  const plays = bets.map(c => {
-    const side = String(c.lean && c.lean !== 'pass' ? c.lean : c.side || '').toUpperCase();
+  const pairs = bets.map(c => {
+    const sideLower = String(c.lean && c.lean !== 'pass' ? c.lean : c.side || '').toLowerCase();
+    const side = sideLower.toUpperCase();
     const tier = String(c.engineTier || c.tier || '').toUpperCase();
     const cal = c.calibration || {};
     const live = cal.liveRate != null && cal.n ? pct(cal.liveRate) : '';
-    return {
+    const marketKey = String(c.market || '').toLowerCase();
+    const pickDate = c.date || out?.date || null;
+    const play = {
       sport: 'NBA',
-      market: NBA_MARKET_LABEL[String(c.market || '').toLowerCase()] || c.market || 'Prop',
+      market: NBA_MARKET_LABEL[marketKey] || c.market || 'Prop',
       matchup: [c.player, c.opponent ? `vs ${c.opponent}` : (c.team ? `(${c.team})` : '')].filter(Boolean).join(' '),
       lean: `${side} ${c.line}`.trim(),
       tier: tier === 'PASS' ? '' : tier,
       confidence: live,
       sample_n: live ? cal.n : '',
     };
-  });
-  return { plays: clean(plays), considered: cands.length, reason: out?.reason || null };
+    const sample = {
+      pickId: pickDate ? `${pickDate}|${c.playerId != null ? c.playerId : nk(c.player)}|${marketKey}|${sideLower}` : null,
+      date: pickDate,
+      gameId: c.gameId != null ? String(c.gameId) : null,
+      player: c.player,
+      playerId: c.playerId != null ? String(c.playerId) : null,
+      market: marketKey,
+      side: sideLower,
+      line: Number(c.line),
+      projection: c.projection != null ? Number(c.projection) : null,
+      tier: tier === 'PASS' ? null : tier,
+    };
+    return { play, sample };
+  }).filter(({ play }) => clean([play]).length > 0);
+
+  const plays = pairs.map(x => x.play);
+  const freeSamples = pairs.slice(0, FREE_TEASER.picksPerSport || 2).map(x => x.sample);
+  return { plays, freeSamples, considered: cands.length, reason: out?.reason || null };
 }
 
 export function nflPlaysFromSlate(out) {
@@ -159,5 +187,8 @@ export async function buildServerDigest(opts = {}) {
     seen.add(k); return true;
   }).slice(0, MAX_PLAYS);
 
-  return { date, plays, sports };
+  const freeSamples = {
+    nba: nba.status === 'fulfilled' ? (nba.value.freeSamples || []) : [],
+  };
+  return { date, plays, sports, freeSamples };
 }
