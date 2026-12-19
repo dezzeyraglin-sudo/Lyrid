@@ -9,6 +9,7 @@
 //     pick_id text primary key, date text not null, game_id text,
 //     player text, player_id text, market text not null, side text not null, line numeric,
 //     projection numeric, tier text, regime text, signals jsonb, engine_version text,
+//     verdict text,  -- TAKE / LEAN / AVOID at first capture (supabase/migrations/20261219_nba_prop_log_verdict.sql)
 //     result text, actual numeric,
 //     logged_at timestamptz default now(), graded_at timestamptz);
 //   create index if not exists nba_prop_log_grade on nba_prop_log (date, result);
@@ -18,23 +19,69 @@
 const BASE = process.env.SUPABASE_URL || null;
 const KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || null;
 const TABLE = 'nba_prop_log';
-const h = () => ({ apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' });
-export function logConfigured() { return !!(BASE && KEY); }
+export const VERDICTS = ['TAKE', 'LEAN', 'AVOID'];
 
-// first-capture: insert, IGNORE duplicates so a re-run never overwrites a graded row.
-export async function logPicks(picks) {
-  if (!logConfigured() || !picks || !picks.length) return 0;
-  const rows = picks.map((p) => ({
+// Normalize a board verdict to TAKE / LEAN / AVOID, or null when it is missing or
+// not one of the three (never guess a verdict).
+export function normalizeVerdict(v) {
+  const s = String(v == null ? '' : v).trim().toUpperCase();
+  return VERDICTS.includes(s) ? s : null;
+}
+
+// Shape one logged pick into an nba_prop_log row. With `withVerdict`, every row
+// carries `verdict` (TAKE / LEAN / AVOID or null) so a batch never mixes keys
+// (PostgREST rejects batches whose objects have different keys). Without it, the
+// row is exactly the legacy shape.
+export function toLogRow(p, { withVerdict = true } = {}) {
+  const row = {
     pick_id: p.pickId, date: p.date, game_id: p.gameId || null,
     player: p.player || null, player_id: p.playerId != null ? String(p.playerId) : null,
     market: p.market, side: p.side, line: p.line != null ? p.line : null,
     projection: p.projection != null ? p.projection : null, tier: p.tier || null, regime: p.regime || null,
     signals: p.signalsFired || [], engine_version: p.engineVersion || null,
-  }));
+  };
+  if (withVerdict) {
+    row.verdict = normalizeVerdict(p.verdict);
+  }
+  return row;
+}
+
+// True when a PostgREST/Postgres error says the `verdict` column is missing
+// (migration 20261219_nba_prop_log_verdict.sql not applied yet).
+export function isMissingVerdictColumn(status, body) {
+  const s = String(body || '');
+  let code = null;
+  try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
+  const missing = code === '42703' || code === 'PGRST204'
+    || /42703|PGRST204|does not exist|schema cache/i.test(s);
+  return (status === 400 || status === 404) && missing && /verdict/i.test(s);
+}
+
+const h = () => ({ apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' });
+export function logConfigured() { return !!(BASE && KEY); }
+
+// first-capture: insert, IGNORE duplicates so a re-run never overwrites a graded row.
+async function postRows(rows) {
   const res = await fetch(`${BASE}/rest/v1/${TABLE}?on_conflict=pick_id`, {
     method: 'POST', headers: { ...h(), Prefer: 'resolution=ignore-duplicates,return=minimal' }, body: JSON.stringify(rows),
   });
-  if (!res.ok) throw new Error(`prop-log write ${res.status}: ${await res.text().catch(() => '')}`);
+  const body = res.ok ? '' : await res.text().catch(() => '');
+  return { ok: res.ok, status: res.status, body };
+}
+
+// Writes `verdict` when the column exists. If the migration hasn't been applied
+// yet, PostgREST rejects the batch for the unknown column; retry once without
+// `verdict` so live logging keeps working, and warn so the migration gets run.
+export async function logPicks(picks) {
+  if (!logConfigured() || !picks || !picks.length) return 0;
+  const rows = picks.map((p) => toLogRow(p));
+  let r = await postRows(rows);
+  if (!r.ok && rows.some((x) => 'verdict' in x) && isMissingVerdictColumn(r.status, r.body)) {
+    console.warn('[nba prop-log] verdict column missing on nba_prop_log; writing without verdict. '
+      + 'Apply supabase/migrations/20261219_nba_prop_log_verdict.sql to start saving TAKE / LEAN / AVOID.');
+    r = await postRows(picks.map((p) => toLogRow(p, { withVerdict: false })));
+  }
+  if (!r.ok) throw new Error(`prop-log write ${r.status}: ${r.body}`);
   return rows.length;
 }
 
@@ -117,7 +164,38 @@ async function readAll(query) {
 
 // Every logged row for one slate date (graded or not).
 export async function readRowsForDate(date) {
-  return readAll(`select=pick_id,date,player,player_id,market,side,line,result,actual&date=eq.${encodeURIComponent(date)}&order=pick_id.asc`);
+  const q = (cols) => `select=${cols}&date=eq.${encodeURIComponent(date)}&order=pick_id.asc`;
+  const base = 'pick_id,date,player,player_id,market,side,line,result,actual';
+  const r = await readAll(q(base + ',verdict'));
+  // Before the verdict migration is applied, read the legacy columns instead.
+  if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {
+    const legacy = await readAll(q(base));
+    if (legacy.ok) return { ...legacy, verdictAvailable: false, rows: legacy.rows.map((x) => ({ ...x, verdict: null })) };
+  }
+  return { ...r, verdictAvailable: r.ok ? true : undefined };
+}
+
+// Win/loss/push record split by stored verdict, for audit reporting.
+// Rows logged before verdict logging (verdict null) land in UNKNOWN.
+export function tallyByVerdict(rows) {
+  const out = {};
+  for (const v of [...VERDICTS, 'UNKNOWN']) out[v] = { wins: 0, losses: 0, pushes: 0, voids: 0, pending: 0, total: 0 };
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r) continue;
+    const t = out[normalizeVerdict(r.verdict) || 'UNKNOWN'];
+    t.total++;
+    const res = String(r.result == null ? '' : r.result).trim().toLowerCase();
+    if (res === 'win') t.wins++;
+    else if (res === 'loss') t.losses++;
+    else if (res === 'push') t.pushes++;
+    else if (res === 'void') t.voids++;
+    else t.pending++;
+  }
+  for (const v of Object.keys(out)) {
+    const t = out[v];
+    t.record = t.pushes > 0 ? `${t.wins}-${t.losses}-${t.pushes}` : `${t.wins}-${t.losses}`;
+  }
+  return out;
 }
 
 // Settled rows (win/loss/push/void) on or before a date, for the rolling record.
@@ -125,4 +203,4 @@ export async function readSettledThrough(date) {
   return readAll(`select=date,result&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
 }
 
-export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, actualForMarket, gradeSide, readRowsForDate, readSettledThrough };
+export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, toLogRow };
