@@ -58,6 +58,8 @@
     { "source": "/", "destination": "/index.html" },
     { "source": "/nba-player-props", "destination": "/api/seo-page?page=nba-player-props" },
     { "source": "/nba-player-props/", "destination": "/api/seo-page?page=nba-player-props" },
+    { "source": "/nba-player-props/today", "destination": "/api/seo-page?page=nba-player-props-today" },
+    { "source": "/nba-player-props/today/", "destination": "/api/seo-page?page=nba-player-props-today" },
     { "source": "/results", "destination": "/api/seo-page?page=results" },
     { "source": "/results/", "destination": "/api/seo-page?page=results" }
   ],

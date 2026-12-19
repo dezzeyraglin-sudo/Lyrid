@@ -3,6 +3,7 @@
 // Server-rendered, crawlable SEO landing pages for lyrid.app (Phase 2):
 //   /nba-player-props  -> renderNbaPlayerPropsPage()
 //   /results           -> renderResultsPage()
+//   /nba-player-props/today -> renderDailySlatePage() (Phase 3)
 //
 // Both are pure HTML strings (no client JS required), styled with the Lyrid
 // design tokens (/lyrid-tokens.css) so they match the app. Copy sells results,
@@ -133,6 +134,15 @@ const CSS = [
 '.seo-footer a{color:var(--text-secondary);text-decoration:none}',
 '.seo-footer a:hover{color:var(--text-primary);text-decoration:underline}',
 '.seo-legal{color:var(--text-muted)}',
+'ul.seo-slate{list-style:none;margin:0;padding:0}',
+'ul.seo-slate li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:0.5px solid var(--border-hairline)}',
+'ul.seo-slate li:first-child{border-top:none;padding-top:2px}',
+'.seo-game-match{font-weight:500;color:var(--text-primary)}',
+'.seo-game-venue{display:block;font-size:13px;color:var(--text-muted);margin-top:2px}',
+'.seo-game-when{font-family:var(--font-mono);font-size:13px;color:var(--text-secondary);text-align:right;white-space:nowrap}',
+'.seo-strip{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}',
+'.seo-strip p{margin:0}',
+'.seo-strip-record{font-family:var(--font-mono);font-size:22px;color:var(--text-primary)}',
 '@media (max-width:640px){',
 '  .seo-header{padding:12px 16px;gap:10px}',
   '.seo-nav{gap:12px;flex-wrap:nowrap}',
@@ -150,7 +160,7 @@ const CSS = [
 '}',
 ].join('\n');
 
-function layout({ path, title, description, ogTitle, ogDescription, current, breadcrumb, body, structured }) {
+function layout({ path, title, description, ogTitle, ogDescription, current, breadcrumb, crumbs, body, structured }) {
   const url = SITE + path;
   const e = escapeHtml;
   return '<!DOCTYPE html>\n<html lang="en">\n<head>\n' +
@@ -195,12 +205,14 @@ function layout({ path, title, description, ogTitle, ogDescription, current, bre
     '  </nav>\n' +
     '</header>\n' +
     '<main class="seo-main">\n' +
-    '<nav class="seo-crumbs" aria-label="Breadcrumb"><a href="/">Lyrid</a> <span aria-hidden="true">/</span> <span>' + e(breadcrumb) + '</span></nav>\n' +
+    '<nav class="seo-crumbs" aria-label="Breadcrumb">' + (Array.isArray(crumbs) && crumbs.length
+      ? crumbs.map((c, i) => (i ? ' <span aria-hidden="true">/</span> ' : '') + (c.href ? '<a href="' + c.href + '">' + e(c.name) + '</a>' : '<span>' + e(c.name) + '</span>')).join('')
+      : '<a href="/">Lyrid</a> <span aria-hidden="true">/</span> <span>' + e(breadcrumb) + '</span>') + '</nav>\n' +
     body +
     '</main>\n' +
     '<footer class="seo-footer" role="contentinfo">\n' +
     '  <div class="seo-footer-inner">\n' +
-    '    <nav aria-label="Footer"><a href="/">Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/results">Verified results</a><a href="https://x.com/LyridAnalytics" rel="noopener">@LyridAnalytics on X</a></nav>\n' +
+    '    <nav aria-label="Footer"><a href="/">Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/results">Verified results</a><a href="https://x.com/LyridAnalytics" rel="noopener">@LyridAnalytics on X</a></nav>\n' +
     '    <p class="seo-legal" style="margin:0">' + RESPONSIBLE + ' Lyrid provides analytics for informational purposes only.</p>\n' +
     '  </div>\n' +
     '</footer>\n' +
@@ -336,7 +348,7 @@ export function renderNbaPlayerPropsPage({ today = chicagoDate(), todayRows = []
     '<p class="seo-eyebrow">NBA player prop analytics</p>\n' +
     '<h1>NBA Player Props Today: Projections, Free Picks &amp; Verified Results</h1>\n' +
     '<p class="seo-lede">Lyrid is an NBA player prop analytics platform. Each game day it publishes projections and clear Take, Lean or Avoid calls across the NBA slate, gives everyone a Free preview of the top picks, and grades those Free picks publicly so you can judge the track record for yourself.</p>\n' +
-    '<div class="seo-actions"><a class="seo-btn seo-btn-primary" href="/">See today\u2019s NBA board in the app</a><a class="seo-btn seo-btn-secondary" href="/results">View verified results</a></div>\n' +
+    '<div class="seo-actions"><a class="seo-btn seo-btn-primary" href="/">See today\u2019s NBA board in the app</a><a class="seo-btn seo-btn-secondary" href="/nba-player-props/today">Today\u2019s NBA slate &amp; Free picks</a><a class="seo-btn seo-btn-secondary" href="/results">View verified results</a></div>\n' +
     '<section aria-labelledby="today-h">\n<h2 id="today-h">Today\u2019s Free NBA player prop picks</h2>\n' +
     renderTodayFreePicks({ today, todayRows, todayOk }) +
     '\n</section>\n' +
@@ -354,7 +366,7 @@ export function renderNbaPlayerPropsPage({ today = chicagoDate(), todayRows = []
     NBA_FAQ.map((f) => '<details open><summary>' + escapeHtml(f.q) + '</summary><p>' + escapeHtml(f.a) + '</p></details>').join('\n') +
     '\n</section>\n' +
     '<section aria-labelledby="more-h">\n<h2 id="more-h">Keep exploring</h2>\n' +
-    '<div class="seo-links"><a href="/">Open the Lyrid app</a><a href="/results">Verified NBA prop results</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
+    '<div class="seo-links"><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/">Open the Lyrid app</a><a href="/results">Verified NBA prop results</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
     '</section>\n';
 
   return layout({ path, title, description, current: 'nba', breadcrumb: 'NBA player props', body, structured });
@@ -449,15 +461,257 @@ export function renderResultsPage({ record = null, recentRows = [] } = {}) {
     '<p>The record covers the Free preview picks only, not every call on the full board. Past results describe what happened; they do not predict future outcomes. Use Lyrid\u2019s <a href="/nba-player-props">NBA player props</a> overview to learn what the platform tracks, or open the <a href="/">Lyrid app</a> for today\u2019s slate.</p>\n' +
     '</section>\n' +
     '<section aria-labelledby="more-h">\n<h2 id="more-h">Keep exploring</h2>\n' +
-    '<div class="seo-links"><a href="/nba-player-props">NBA player props today</a><a href="/">Open the Lyrid app</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily results on X</a></div>\n' +
+    '<div class="seo-links"><a href="/nba-player-props">NBA player props today</a><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/">Open the Lyrid app</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily results on X</a></div>\n' +
     '</section>\n';
 
   return layout({ path, title, description, current: 'results', breadcrumb: 'Verified results', body, structured });
 }
 
+
+// ---------------------------------------------------------------- /nba-player-props/today (Phase 3)
+
+export const DAILY_PATH = '/nba-player-props/today';
+
+export function formatMonthDayYear(ymd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+  if (!m) return String(ymd || '');
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+export function chicagoHour(now = new Date()) {
+  const h = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23' })
+    .formatToParts(now).find((x) => x.type === 'hour');
+  return h ? Number(h.value) % 24 : 0;
+}
+
+export function formatTipoffCT(iso) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return 'Time TBD';
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }).format(new Date(t)) + ' CT';
+}
+
+function gameState(g) {
+  const name = String(g.statusName || '').toUpperCase();
+  if (/POSTPONED/.test(name)) return 'postponed';
+  if (/CANCEL/.test(name)) return 'canceled';
+  if (g.state === 'in') return 'live';
+  if (g.state === 'post' || g.completed) return 'final';
+  return 'scheduled';
+}
+
+function teamName(t) {
+  return (t && (t.name || t.abbr)) || 'TBD';
+}
+
+function matchupText(g) {
+  return ((g.away && g.away.abbr) || teamName(g.away)) + ' @ ' + ((g.home && g.home.abbr) || teamName(g.home));
+}
+
+function gameWhen(g) {
+  const st = gameState(g);
+  const a = g.away && g.away.score;
+  const h = g.home && g.home.score;
+  const score = a != null && h != null ? ' ' + a + '\u2013' + h : '';
+  if (st === 'live') return 'Live' + score + (g.statusDetail ? ' \u00b7 ' + g.statusDetail : '');
+  if (st === 'final') return (g.statusDetail && /OT/i.test(g.statusDetail) ? g.statusDetail : 'Final') + score;
+  if (st === 'postponed') return 'Postponed';
+  if (st === 'canceled') return 'Canceled';
+  return formatTipoffCT(g.start);
+}
+
+export function renderDailySlate({ games = [], slateOk = true } = {}) {
+  const e = escapeHtml;
+  const list = Array.isArray(games) ? games.filter((g) => g && g.home && g.away) : [];
+  let state;
+  let inner;
+  if (list.length) {
+    state = 'games';
+    inner = '<ul class="seo-slate">' + list.map((g) => {
+      const venue = [g.venue, [g.city, g.region].filter(Boolean).join(', ')].filter(Boolean).join(' \u00b7 ');
+      return '<li><span><span class="seo-game-match">' + e(teamName(g.away)) + ' <span style="color:var(--text-muted);font-weight:400">@</span> ' + e(teamName(g.home)) + '</span>' +
+        (venue ? '<span class="seo-game-venue">' + e(venue) + '</span>' : '') + '</span>' +
+        '<span class="seo-game-when">' + e(gameWhen(g)) + '</span></li>';
+    }).join('') + '</ul>';
+  } else if (!slateOk) {
+    state = 'unavailable';
+    inner = '<div class="seo-state"><strong>Today\u2019s NBA schedule is temporarily unavailable on this page.</strong> Open the Lyrid app to see today\u2019s NBA games and player prop board.</div>';
+  } else {
+    state = 'off-day';
+    inner = '<div class="seo-state"><strong>No NBA games on the schedule today \u2014 check back tomorrow.</strong> The daily Free preview and the full NBA board return with the next slate.</div>';
+  }
+  const meta = list.length ? list.length + (list.length === 1 ? ' game' : ' games') + ' \u00b7 times in CT' : '';
+  return '<div class="seo-card" id="todays-slate" data-state="' + state + '">' +
+    '<div class="seo-card-head"><span class="seo-card-title">NBA games today</span>' + (meta ? '<span class="seo-card-meta">' + e(meta) + '</span>' : '') + '</div>' +
+    inner + '</div>';
+}
+
+function matchupForGame(games, gameId) {
+  if (gameId == null || gameId === '') return '';
+  const g = (Array.isArray(games) ? games : []).find((x) => x && x.id != null && String(x.id) === String(gameId));
+  return g ? matchupText(g) : '';
+}
+
+export function renderDailyFreePicks({ today, now = new Date(), todayRows = [], todayOk = true, games = [] } = {}) {
+  const e = escapeHtml;
+  const rows = (Array.isArray(todayRows) ? todayRows : []).filter((r) => r && r.player).map((r) => ({
+    ...normalizePick(r),
+    gameId: r.game_id != null ? r.game_id : r.gameId,
+    projection: num(r.projection),
+  })).sort((a, b) => a.rank - b.rank);
+  const beforeNoon = chicagoHour(now) < 12;
+  let state;
+  let inner;
+  if (rows.length) {
+    state = 'picks';
+    inner = '<div class="seo-table-wrap"><table class="seo-table"><caption>Today\u2019s saved Free NBA preview picks</caption>' +
+      '<thead><tr><th scope="col">Player</th><th scope="col">Matchup</th><th scope="col">Pick</th><th scope="col">Projection</th><th scope="col">Result</th></tr></thead><tbody>' +
+      rows.map((p) => {
+        const matchup = matchupForGame(games, p.gameId) || '\u2014';
+        return '<tr><td>' + e(p.player) + '</td><td class="mono">' + e(matchup) + '</td><td class="mono">' + e(pickLine(p)) + '</td><td class="mono">' + e(p.projection != null ? p.projection : '\u2014') + '</td><td>' +
+          (p.result ? resultBadge(p.result) : '<span class="seo-badge is-preview">Free preview</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  } else if (!todayOk) {
+    state = 'unavailable';
+    inner = '<div class="seo-state"><strong>Today\u2019s Free preview is in the app.</strong> Live preview data could not be loaded on this page right now. Open the Lyrid app to see today\u2019s NBA Free picks.</div>';
+  } else if (beforeNoon) {
+    state = 'pre-noon';
+    inner = '<div class="seo-state"><strong>Today\u2019s Free preview picks are saved with the noon CT snapshot \u2014 open Lyrid for the live board.</strong> Once saved, the picks and lines shown at that time appear here and are later graded from the final box scores.</div>';
+  } else {
+    state = 'pending';
+    inner = '<div class="seo-state"><strong>No Free preview picks are saved for today yet.</strong> If there are no NBA games today, or the noon CT snapshot has not posted yet, check back later or open the Lyrid app for the live NBA board.</div>';
+  }
+  return '<div class="seo-card" id="todays-free-picks" data-state="' + state + '">' +
+    '<div class="seo-card-head"><span class="seo-card-title">Today\u2019s Free preview picks</span><span class="seo-card-meta">' + e(formatDateLabel(today)) + '</span></div>' +
+    inner +
+    '<p style="font-size:13px;margin:14px 0 0">Free picks are shown as saved at the daily noon CT snapshot. Wins and losses are both listed on the <a href="/results">verified results page</a>.</p>' +
+    '</div>';
+}
+
+export function renderResultsTeaser({ record = null } = {}) {
+  const e = escapeHtml;
+  const rec = record || {};
+  const wins = Number(rec.wins) || 0;
+  const losses = Number(rec.losses) || 0;
+  const pushes = Number(rec.pushes) || 0;
+  const decided = rec.decided != null ? Number(rec.decided) || 0 : wins + losses;
+  const totalGraded = rec.totalGraded != null ? Number(rec.totalGraded) || 0 : wins + losses + pushes;
+  const minFor = Number(rec.minForHitRate) || HIT_RATE_MIN_DECIDED;
+  const showPct = decided >= minFor && rec.hitRate != null && decided > 0;
+  let body;
+  let state;
+  if ((!rec.ok || rec.available === false) && !totalGraded) state = 'unavailable';
+  if (!state && !totalGraded) {
+    state = 'empty';
+    body = '<p><strong style="color:var(--text-primary);font-weight:500">Tracking live.</strong> The first graded Free picks will appear on the results page after the daily 5:00 AM CT grading.</p>';
+  } else if (!state) {
+    state = showPct ? 'hit-rate' : 'small-sample';
+    const wl = wins + '-' + losses + (pushes ? '-' + pushes : '');
+    body = '<p><span class="seo-strip-record">' + e(wl) + '</span> <span style="font-size:13px;color:var(--text-muted)">Free picks, wins-losses' + (pushes ? '-pushes' : '') + '</span>' +
+      (showPct
+        ? '<br><span style="font-size:14px">Hit rate ' + e((Number(rec.hitRate) * 100).toFixed(1)) + '% across ' + e(decided) + ' decided picks.</span>'
+        : '<br><span style="font-size:14px">Hit rate shown after ' + e(minFor) + ' decided picks (' + e(decided) + ' so far).</span>') + '</p>';
+  } else {
+    body = '<p>The running Free-pick record is on the verified results page.</p>';
+  }
+  return '<div class="seo-card seo-strip" id="results-teaser" data-state="' + state + '">' +
+    '<div><div class="seo-card-title" style="margin-bottom:6px">Verified Free-pick record</div>' + body + '</div>' +
+    '<a class="seo-btn seo-btn-secondary" href="/results">See verified results</a></div>';
+}
+
+function sportsEventLd(g, path) {
+  const st = gameState(g);
+  const status = st === 'postponed' ? 'https://schema.org/EventPostponed'
+    : st === 'canceled' ? 'https://schema.org/EventCancelled'
+    : 'https://schema.org/EventScheduled';
+  const ev = {
+    '@type': 'SportsEvent',
+    name: teamName(g.away) + ' at ' + teamName(g.home),
+    sport: 'Basketball',
+    eventStatus: status,
+    eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
+    url: SITE + path,
+    awayTeam: { '@type': 'SportsTeam', name: teamName(g.away) },
+    homeTeam: { '@type': 'SportsTeam', name: teamName(g.home) },
+    competitor: [
+      { '@type': 'SportsTeam', name: teamName(g.away) },
+      { '@type': 'SportsTeam', name: teamName(g.home) },
+    ],
+  };
+  const t = Date.parse(g.start || '');
+  if (Number.isFinite(t)) ev.startDate = new Date(t).toISOString();
+  if (g.venue || g.city) {
+    ev.location = { '@type': 'Place', name: g.venue || g.city };
+    if (g.city || g.region) {
+      ev.location.address = { '@type': 'PostalAddress' };
+      if (g.city) ev.location.address.addressLocality = g.city;
+      if (g.region) ev.location.address.addressRegion = g.region;
+    }
+  }
+  return ev;
+}
+
+export function renderDailySlatePage({
+  today = chicagoDate(), now = new Date(), games = [], slateOk = true,
+  todayRows = [], todayOk = true, record = null,
+} = {}) {
+  const path = DAILY_PATH;
+  const label = formatMonthDayYear(today);
+  const title = 'NBA Player Props Today (' + label + ') \u2014 Live Slate & Free Picks | Lyrid';
+  const description = 'NBA player props today, ' + label + ': tonight\u2019s NBA slate with tipoff times in CT, Lyrid\u2019s daily Free preview picks, and verified results.';
+  const list = Array.isArray(games) ? games.filter((g) => g && g.home && g.away) : [];
+
+  const structured = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { ...webPageLd({ path, title, description }), dateModified: today },
+      {
+        '@type': 'BreadcrumbList',
+        '@id': SITE + path + '#breadcrumb',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: SITE + '/' },
+          { '@type': 'ListItem', position: 2, name: 'NBA Player Props', item: SITE + '/nba-player-props' },
+          { '@type': 'ListItem', position: 3, name: 'Today\u2019s Slate', item: SITE + path },
+        ],
+      },
+      ...list.map((g) => sportsEventLd(g, path)),
+    ],
+  };
+
+  const body =
+    '<p class="seo-eyebrow">Daily NBA slate \u00b7 ' + escapeHtml(label) + '</p>\n' +
+    '<h1>NBA Player Props Today \u2014 ' + escapeHtml(label) + '</h1>\n' +
+    '<p class="seo-lede">Today\u2019s NBA games, Lyrid\u2019s daily Free preview picks, and the verified Free-pick record, all in one place. This page updates through the day as games start, finish and picks are graded. Open the Lyrid app for the full NBA player prop board.</p>\n' +
+    '<div class="seo-actions"><a class="seo-btn seo-btn-primary" href="/">See today\u2019s NBA board in the app</a><a class="seo-btn seo-btn-secondary" href="/nba-player-props">NBA player props overview</a><a class="seo-btn seo-btn-secondary" href="/results">Verified results</a></div>\n' +
+    '<section aria-labelledby="slate-h">\n<h2 id="slate-h">Today\u2019s NBA slate</h2>\n' +
+    renderDailySlate({ games: list, slateOk }) +
+    '\n</section>\n' +
+    '<section aria-labelledby="free-h">\n<h2 id="free-h">Today\u2019s Free preview picks</h2>\n' +
+    renderDailyFreePicks({ today, now, todayRows, todayOk, games: list }) +
+    '\n</section>\n' +
+    '<section aria-labelledby="rec-h">\n<h2 id="rec-h">Recent verified results</h2>\n' +
+    renderResultsTeaser({ record }) +
+    '\n</section>\n' +
+    '<section aria-labelledby="daily-h">\n<h2 id="daily-h">How this daily page works</h2>\n' +
+    '<p>The schedule lists every NBA game on today\u2019s slate in Central time. Each day at noon CT, Lyrid saves its Free preview picks and the lines shown at that moment. The next morning at 5:00 AM CT, those picks are graded automatically from official box scores, and wins and losses are both added to the public <a href="/results">results page</a>. Past results describe what happened; they do not predict future outcomes.</p>\n' +
+    '</section>\n' +
+    '<section aria-labelledby="more-h">\n<h2 id="more-h">Keep exploring</h2>\n' +
+    '<div class="seo-links"><a href="/">Open the Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/results">Verified NBA prop results</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
+    '</section>\n';
+
+  return layout({
+    path, title, description,
+    ogTitle: 'NBA Player Props Today (' + label + ') \u2014 Live Slate & Free Picks',
+    current: 'today',
+    crumbs: [{ name: 'Lyrid', href: '/' }, { name: 'NBA player props', href: '/nba-player-props' }, { name: 'Today\u2019s slate' }],
+    body, structured,
+  });
+}
+
 export default {
   renderNbaPlayerPropsPage,
   renderResultsPage,
+  renderDailySlatePage,
   renderResultsRecord,
   renderTodayFreePicks,
   chicagoDate,
