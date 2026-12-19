@@ -55,7 +55,11 @@
     }
   ],
   "rewrites": [
-    { "source": "/", "destination": "/index.html" }
+    { "source": "/", "destination": "/index.html" },
+    { "source": "/nba-player-props", "destination": "/api/seo-page?page=nba-player-props" },
+    { "source": "/nba-player-props/", "destination": "/api/seo-page?page=nba-player-props" },
+    { "source": "/results", "destination": "/api/seo-page?page=results" },
+    { "source": "/results/", "destination": "/api/seo-page?page=results" }
   ],
   "headers": [
     {
