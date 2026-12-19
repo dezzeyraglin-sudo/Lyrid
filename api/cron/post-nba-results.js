@@ -26,7 +26,7 @@
 // -----------------------------------------------------------------------------
 
 import { createClient } from '@supabase/supabase-js';
-import { readRowsForDate, readSettledThrough, logConfigured } from '../_lib/nba/propLog.js';
+import { readRowsForDate, readSettledThrough, logConfigured, tallyByVerdict } from '../_lib/nba/propLog.js';
 import {
   chicagoNow, inPostWindow, resultDate, tally, buildResultsEmbed, bannedCopyHits, payloadText, POST_HOUR,
 } from '../_lib/discord/nbaResults.js';
@@ -123,6 +123,10 @@ export default async function handler(req, res) {
     record: day.record, win_pct: day.winPct, wins: day.wins, losses: day.losses, pushes: day.pushes,
     voids: day.voids, pending: day.pending, picks_shown: payload._shown,
     rolling_record: rolling ? rolling.record : null,
+    // Audit only (JSON response / logs): the day's record split by stored
+    // TAKE / LEAN / AVOID verdict. The Discord wrap-up copy is unchanged.
+    by_verdict: Object.fromEntries(Object.entries(tallyByVerdict(dayRead.rows))
+      .map(([v, t]) => [v, { record: t.record, total: t.total, voids: t.voids, pending: t.pending }])),
   };
   const { _shown, ...publicPayload } = payload;
 

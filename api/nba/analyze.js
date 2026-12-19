@@ -559,6 +559,8 @@ export default async function handler(req, res) {
         market: c.market, side: c.side, line: c.line, projection: c.projection,
         tier: c.tier, regime: c.regime, signalsFired: c.signalsFired || c.signals || [],
         engineVersion: 'nba-v4',
+        // Board verdict (TAKE / LEAN / AVOID) as shown on Lyrid at first capture.
+        verdict: c.verdict || null,
       }));
       if (picks.length) logPicks(picks).catch((e) => console.warn('[nba prop-log] write failed:', (e && e.message) || e));
     } catch (_) { /* logging never blocks */ }
