@@ -18011,10 +18011,49 @@ function renderHistory() {
     ]);
 
     // --- WNBA BEST BETS: the curated picks (player's strongest actionable market) ---
-    const bestBetsGraded = bestBets.filter(e => e.graded)
-      .sort((a, b) => (b.date + b.player).localeCompare(a.date + a.player));
+    // Pick-history display fix: the graded lists were capped (30 best bets / 40 props) and
+    // sorted by date+player Z→A, so once a big slate graded, middle-of-alphabet picks
+    // (e.g. Kobe Sanders, Dennis Schroder) silently vanished from history. Now every row
+    // renders, grouped by date (newest first) in collapsible <details> sections, sorted
+    // within a date by edge / confidence (highest first).
+    const histNum = (v) => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+    const histRank = (e) => {
+      const edge = histNum(e.edge); if (edge != null) return edge;
+      const fes = histNum(e.finalEdgeScore); if (fes != null) return fes;
+      const conf = histNum(e.confidence); if (conf != null) return conf;
+      return -Infinity;
+    };
+    const histWithinDate = (a, b) => (histRank(b) - histRank(a))
+      || String(b.capturedAt || '').localeCompare(String(a.capturedAt || ''))
+      || String(a.player || '').localeCompare(String(b.player || ''))
+      || String(a.market || '').localeCompare(String(b.market || ''));
+    const histByDateDesc = (rows, cmp) => {
+      const groups = new Map();
+      rows.forEach(e => { const d = String(e.date || 'unknown'); if (!groups.has(d)) groups.set(d, []); groups.get(d).push(e); });
+      return [...groups.keys()].sort((a, b) => b.localeCompare(a)).map(d => ({ date: d, rows: groups.get(d).sort(cmp) }));
+    };
+    const histDateLabel = (d) => { try { return /^\d{4}-\d{2}-\d{2}$/.test(d) ? formatDateDisplay(d) : d; } catch (_) { return d; } };
+    const histRecord = (rows) => {
+      const w = rows.filter(e => e.result === 'win').length;
+      const l = rows.filter(e => e.result === 'loss').length;
+      const p = rows.filter(e => e.graded && e.result !== 'win' && e.result !== 'loss').length;
+      return `${w}-${l}${p ? `-${p}` : ''}`;
+    };
+    const histDateSections = (rows, rowFn, opts = {}) => histByDateDesc(rows, opts.cmp || histWithinDate).map((g, i) => {
+      const meta = opts.pending
+        ? `${g.rows.length} pending`
+        : `${histRecord(g.rows)} · ${g.rows.length} prop${g.rows.length === 1 ? '' : 's'}`;
+      return `<details class="hist-date-group" data-hist-date="${esc(g.date)}"${i === 0 ? ' open' : ''} style="margin:6px 0 10px;border:0.5px solid var(--border-hairline,rgba(128,128,128,.25));border-radius:8px;padding:4px 8px">
+        <summary style="cursor:pointer;font:600 12px var(--font-sans);letter-spacing:.04em;padding:6px 2px;color:var(--ink)">${esc(histDateLabel(g.date))} <span style="font-weight:500;color:var(--dim);font-size:11px">· ${meta}</span></summary>
+        ${g.rows.map(rowFn).join('')}
+      </details>`;
+    }).join('');
+
+    const bestBetsGraded = bestBets.filter(e => e.graded).sort(histWithinDate);
     const bestBetsPending = bestBets.filter(e => !e.graded)
-      .sort((a, b) => (b.finalEdgeScore ?? 0) - (a.finalEdgeScore ?? 0));
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))
+        || ((b.finalEdgeScore ?? histRank(b)) - (a.finalEdgeScore ?? histRank(a)))
+        || histWithinDate(a, b));
 
     const bestBetRow = (e) => {
       const col = e.result === 'win' ? 'var(--accent)' : e.result === 'loss' ? 'var(--danger)' : 'var(--dim)';
@@ -18050,13 +18089,13 @@ function renderHistory() {
     const bestBetsSection = bestBets.length > 0 ? `
       <h3 class="rollup-section-title">★ BEST BETS${bestBetsPending.length ? ` · ${bestBetsPending.length} LIVE` : ''}</h3>
       <div class="rollup-tier-note">The model's highest-conviction actionable pick per player (real book line, recommended, not PASS). Auto-logged on slate load, graded after games finish.</div>
-      ${bestBetsPending.length ? `<div style="font-size:10px;letter-spacing:0.1em;color:var(--accent);font-weight:600;margin:8px 0 4px">LIVE / UNGRADED</div>${bestBetsPending.slice(0, 20).map(bestBetRow).join('')}` : ''}
-      ${bestBetsGraded.length ? `<div style="font-size:10px;letter-spacing:0.1em;color:var(--dim);font-weight:600;margin:12px 0 4px">GRADED</div>${bestBetsGraded.slice(0, 30).map(bestBetRow).join('')}` : ''}
+      ${bestBetsPending.length ? `<div style="font-size:10px;letter-spacing:0.1em;color:var(--accent);font-weight:600;margin:8px 0 4px">LIVE / UNGRADED</div>${histDateSections(bestBetsPending, bestBetRow, { pending: true })}` : ''}
+      ${bestBetsGraded.length ? `<div style="font-size:10px;letter-spacing:0.1em;color:var(--dim);font-weight:600;margin:12px 0 4px">GRADED</div>${histDateSections(bestBetsGraded, bestBetRow)}` : ''}
     ` : `<h3 class="rollup-section-title">★ BEST BETS</h3><div class="empty" style="padding:20px"><div>No best bets logged yet.<br><br>Best bets auto-log when you load a ${sportLbl} slate — the model's strongest actionable pick per player (real book line, recommended). They grade automatically after games finish.</div></div>`;
 
     // Recent graded entries (most recent first).
-    const recentEntries = all.filter(e => e.graded).sort((a,b) => (b.date+b.player).localeCompare(a.date+a.player)).slice(0, 40);
-    const entryRows = recentEntries.map(e => {
+    const recentEntries = all.filter(e => e.graded).sort(histWithinDate);
+    const entryRow = (e) => {
       const col = e.result === 'win' ? 'var(--accent)' : e.result === 'loss' ? 'var(--danger)' : 'var(--dim)';
       const resLabel = (e.result || 'pending').toUpperCase();
       const errStr = e.error != null ? `${e.error > 0 ? '+' : ''}${e.error}` : '';
@@ -18073,7 +18112,8 @@ function renderHistory() {
           </div>
           <div style="font-size:10px;color:var(--dim);margin-top:2px">${esc(e.date)} · ${esc(e.team || '')} vs ${esc(e.opponent || '')}</div>
         </div>`;
-    }).join('');
+    };
+    const entryRows = recentEntries.length ? histDateSections(recentEntries, entryRow) : '';
 
     container.innerHTML = subnavHtml + statsBar + bestBetsSection + nbaVerdictSummary + byTier + byMarket + byLineSource + byDefense
       + `<h3 class="rollup-section-title">ALL GRADED PROPS</h3>`
