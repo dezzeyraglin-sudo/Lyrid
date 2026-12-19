@@ -20,6 +20,9 @@ import {
   NBA_FAQ,
   renderDailySlatePage,
   formatMonthDayYear,
+  renderMlbPlayerPropsPage,
+  renderWnbaPlayerPropsPage,
+  renderSeasonalSportPage,
 } from '../api/_lib/seoPages.js';
 import { summarizeFreeSampleRows, HIT_RATE_MIN_DECIDED } from '../api/_lib/freeSampleLog.js';
 
@@ -316,12 +319,12 @@ test('chicagoDate uses America/Chicago', () => {
 
 // ---- sitemap, routing, links, parity --------------------------------------
 
-test('sitemap.xml lists /, /nba-player-props, /nba-player-props/today and /results', () => {
+test('sitemap.xml lists /, /nba-player-props, /nba-player-props/today, /results, /mlb-player-props and /wnba-player-props', () => {
   const locs = [...read('public/sitemap.xml').matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
-  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/nba-player-props/today', 'https://lyrid.app/results']);
+  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/nba-player-props/today', 'https://lyrid.app/results', 'https://lyrid.app/mlb-player-props', 'https://lyrid.app/wnba-player-props']);
 });
 
-test('vercel.json routes the six SEO paths to api/seo-page without touching existing routes', () => {
+test('vercel.json routes the ten SEO paths to api/seo-page without touching existing routes', () => {
   const cfg = JSON.parse(read('vercel.json'));
   assert.equal(cfg.outputDirectory, 'public');
   const map = Object.fromEntries((cfg.rewrites || []).map((r) => [r.source, r.destination]));
@@ -332,7 +335,11 @@ test('vercel.json routes the six SEO paths to api/seo-page without touching exis
   assert.equal(map['/results/'], '/api/seo-page?page=results');
   assert.equal(map['/nba-player-props/today'], '/api/seo-page?page=nba-player-props-today');
   assert.equal(map['/nba-player-props/today/'], '/api/seo-page?page=nba-player-props-today');
-  assert.equal(cfg.rewrites.length, 7, 'no extra/catch-all rewrites');
+  for (const s of ['/mlb-player-props', '/wnba-player-props']) {
+    assert.equal(map[s], '/api/seo-page?page=' + s.slice(1));
+    assert.equal(map[s + '/'], '/api/seo-page?page=' + s.slice(1));
+  }
+  assert.equal(cfg.rewrites.length, 11, 'no extra/catch-all rewrites');
   for (const rw of cfg.rewrites) {
     assert.ok(!/robots|sitemap|google|\(\.\*\)|\.\*|^\/api/.test(rw.source), 'rewrite ' + rw.source + ' could swallow static files or API routes');
   }
@@ -574,5 +581,187 @@ test('Phase 3 internal links: /nba-player-props, /results and both index footers
   assert.ok(renderNbaPlayerPropsPage({ today: '2026-12-19' }).includes('href="/nba-player-props/today"'));
   assert.ok(renderResultsPage({}).includes('href="/nba-player-props/today"'));
   for (const f of ['public/index.html', 'index.html']) assert.ok(read(f).includes('href="/nba-player-props/today"'), f);
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, 'public/index.html')).equals(fs.readFileSync(path.join(REPO_ROOT, 'index.html'))));
+});
+
+// ---- Phase 4: seasonal /mlb-player-props and /wnba-player-props pages --------
+
+const mlbHtml = renderMlbPlayerPropsPage({ today: '2026-12-18' });
+const wnbaHtml = renderWnbaPlayerPropsPage({ today: '2026-12-18' });
+const SEASONAL = [
+  { name: '/mlb-player-props', path: '/mlb-player-props', page: 'mlb-player-props', sport: 'mlb', html: mlbHtml,
+    stats: ['253-167', '420 graded', '60.2%', '55-24', '79 graded', '69.6%', 'GOLD-tier'], kw: /MLB player prop/i },
+  { name: '/wnba-player-props', path: '/wnba-player-props', page: 'wnba-player-props', sport: 'wnba', html: wnbaHtml,
+    stats: ['371-277', '648 graded', '57.3%', '67-30', '97 graded', '69.1%', 'assists Under'], kw: /WNBA player prop/i },
+];
+const PHASE4_FORBIDDEN = [/\blocks?\b/i, /guarantee/i, /\bNRFI\b/i, /H\+R\+RBI/i, /16-0/];
+
+test('Phase 4: both seasonal pages are complete HTML documents with one h1 and crawlable copy', () => {
+  for (const p of SEASONAL) {
+    assert.match(p.html, /^<!DOCTYPE html>\n<html lang="en">/, p.name);
+    assert.match(p.html, /<\/body>\n<\/html>\n$/, p.name);
+    assert.equal((p.html.match(/<h1[\s>]/g) || []).length, 1, p.name);
+    assert.ok(visibleText(p.html).length > 1500, p.name + ' should have substantial crawlable copy');
+    assert.match(p.html, /href="\/lyrid-tokens\.css"/, p.name + ' uses the Lyrid design tokens');
+  }
+});
+
+test('Phase 4: titles and descriptions are unique across all SEO pages, keyword-rich and well sized', () => {
+  const all = [...PAGES.map((p) => p.html), renderDailySlatePage({ today: '2026-12-18' }), mlbHtml, wnbaHtml];
+  const titles = all.map(titleOf);
+  const descs = all.map((h) => one(h, 'name', 'description'));
+  assert.equal(new Set(titles).size, titles.length, 'titles unique: ' + titles.join(' | '));
+  assert.equal(new Set(descs).size, descs.length, 'descriptions unique');
+  for (const p of SEASONAL) {
+    const t = titleOf(p.html);
+    const d = one(p.html, 'name', 'description');
+    assert.ok(t.length <= 65, t + ' (' + t.length + ')');
+    assert.match(t, /Lyrid/);
+    assert.match(t, p.kw);
+    assert.match(d, p.kw);
+    assert.ok(d.length >= 110 && d.length <= 160, 'description length ' + d.length + ': ' + d);
+  }
+});
+
+test('Phase 4: canonical, robots, Open Graph and X card tags are set per seasonal page', () => {
+  for (const p of SEASONAL) {
+    const canon = [...headOf(p.html).matchAll(/<link\s+rel="canonical"\s+href="([^"]*)"/g)].map((m) => m[1]);
+    assert.deepEqual(canon, ['https://lyrid.app' + p.path], p.name);
+    assert.equal(one(p.html, 'name', 'robots'), 'index, follow', p.name);
+    assert.equal(one(p.html, 'property', 'og:type'), 'website');
+    assert.equal(one(p.html, 'property', 'og:url'), 'https://lyrid.app' + p.path);
+    assert.ok(one(p.html, 'property', 'og:title').length > 10);
+    assert.ok(one(p.html, 'property', 'og:description').length > 40);
+    assert.equal(one(p.html, 'name', 'twitter:card'), 'summary');
+    assert.equal(one(p.html, 'name', 'twitter:site'), '@LyridAnalytics');
+    assert.ok(one(p.html, 'name', 'twitter:title').length > 10);
+    assert.ok(one(p.html, 'name', 'twitter:description').length > 40);
+  }
+});
+
+test('Phase 4: JSON-LD has WebPage + BreadcrumbList + FAQPage, and FAQ matches visible copy', () => {
+  for (const p of SEASONAL) {
+    const data = jsonLdOf(p.html);
+    assert.equal(data['@context'], 'https://schema.org');
+    assert.deepEqual(data['@graph'].map((n) => n['@type']), ['WebPage', 'BreadcrumbList', 'FAQPage'], p.name);
+    const wp = data['@graph'].find((n) => n['@type'] === 'WebPage');
+    assert.equal(wp.url, 'https://lyrid.app' + p.path);
+    const bc = data['@graph'].find((n) => n['@type'] === 'BreadcrumbList');
+    assert.equal(bc.itemListElement.length, 2);
+    assert.equal(bc.itemListElement[1].item, 'https://lyrid.app' + p.path);
+    const faq = data['@graph'].find((n) => n['@type'] === 'FAQPage');
+    assert.ok(faq.mainEntity.length >= 4 && faq.mainEntity.length <= 5, p.name + ' FAQ count');
+    const text = visibleText(p.html);
+    for (const q of faq.mainEntity) {
+      assert.ok(text.includes(q.name), p.name + ' FAQ question not visible: ' + q.name);
+      assert.ok(text.includes(q.acceptedAnswer.text), p.name + ' FAQ answer not visible: ' + q.name);
+    }
+    const raw = JSON.stringify(data);
+    assert.ok(!/aggregateRating|ratingValue|"offers"/i.test(raw));
+  }
+});
+
+test('Phase 4: verified historical records with sample sizes, off-season status, disclaimer', () => {
+  for (const p of SEASONAL) {
+    const text = visibleText(p.html);
+    for (const s of p.stats) assert.ok(text.includes(s), p.name + ' missing verified stat ' + s);
+    assert.match(p.html, /id="season-status" data-state="offseason"/);
+    assert.match(text, /off-season/);
+    assert.match(text, /upcoming (MLB|WNBA) season/);
+    assert.ok(p.html.includes('href="/nba-player-props/today"') && p.html.includes('href="/nba-player-props"'));
+    assert.match(p.html, /id="seasonal-free" data-state="offseason"/, 'clean off-season fallback with 0 Free rows');
+    assert.match(text, /No (MLB|WNBA) Free preview picks have been logged yet/);
+    assert.ok(text.includes('21+ | Bet responsibly.'), p.name);
+    assert.match(text, /do not predict future outcomes/);
+  }
+});
+
+test('Phase 4: no forbidden words (lock, guaranteed, NRFI, H+R+RBI, 16-0) and no methodology leaks', () => {
+  for (const p of SEASONAL) {
+    const text = visibleText(p.html);
+    const markup = p.html.replace(/<style>[\s\S]*?<\/style>/g, ' ');
+    for (const re of PHASE4_FORBIDDEN) {
+      assert.ok(!re.test(markup), p.name + ' contains forbidden wording ' + re);
+    }
+    for (const re of METHODOLOGY) assert.ok(!re.test(text), p.name + ' may leak methodology ' + re);
+  }
+});
+
+test('Phase 4: in-season Free samples render once free_sample_log has rows for the sport', () => {
+  const todayRows = [
+    { date: '2027-05-02', rank: 2, player: 'Sample <Two>', market: 'assists', side: 'under', line: 4.5, result: null },
+    { date: '2027-05-02', rank: 1, player: 'Sample One', market: 'hits', side: 'over', line: 0.5, result: null },
+  ];
+  const recentRows = rowsFor(['win', 'loss', 'win']);
+  const record = summarizeFreeSampleRows(recentRows);
+  for (const p of SEASONAL) {
+    const html = renderSeasonalSportPage(p.sport, { today: '2027-05-02', todayRows, record, recentRows });
+    assert.match(html, /id="seasonal-free" data-state="live"/, p.name);
+    assert.ok(html.indexOf('Sample One') < html.indexOf('Sample &lt;Two&gt;'), 'sorted by rank, escaped');
+    assert.match(html, /id="seasonal-record" data-state="small-sample"/);
+    assert.ok(!/\d+(\.\d+)?%/.test(visibleText(html).split('Free ' + p.sport.toUpperCase() + ' preview picks')[1].split('player props FAQ')[0]), 'no hit-rate % under 30 decided');
+    assert.match(html, /<table class="seo-table">/);
+    const big = rowsFor(Array.from({ length: 32 }, (_, i) => (i % 3 ? 'win' : 'loss')));
+    const bigHtml = renderSeasonalSportPage(p.sport, { today: '2027-05-02', todayRows: [], record: summarizeFreeSampleRows(big), recentRows: big });
+    assert.match(bigHtml, /id="seasonal-record" data-state="hit-rate"/);
+  }
+  const mlbLive = renderMlbPlayerPropsPage({ today: '2027-05-02', todayRows });
+  assert.match(visibleText(mlbLive), /Over 0\.5 Hits/);
+  const un = renderWnbaPlayerPropsPage({ todayOk: false, recentOk: false });
+  assert.match(un, /id="seasonal-free" data-state="unavailable"/);
+});
+
+test('Phase 4: handler serves seasonal pages as 200 text/html with edge caching, reading the right sport', async () => {
+  for (const p of SEASONAL) {
+    const res = mockRes();
+    await handler({ method: 'GET', query: { page: p.page }, url: '/api/seo-page?page=' + p.page }, res);
+    assert.equal(res.statusCode, 200, p.name);
+    assert.equal(res.headers['content-type'], 'text/html; charset=utf-8', p.name);
+    assert.equal(res.headers['cache-control'], 'public, s-maxage=300, stale-while-revalidate=600', p.name);
+    assert.match(res.body, /^<!DOCTYPE html>/);
+    assert.ok(titleOf(res.body).includes(p.sport.toUpperCase() + ' Player Props'), titleOf(res.body));
+  }
+  const head = mockRes();
+  await handler({ method: 'HEAD', query: { page: 'wnba-player-props' }, url: '/api/seo-page?page=wnba-player-props' }, head);
+  assert.equal(head.statusCode, 200);
+
+  const asked = [];
+  const html = await renderSeoPage('mlb-player-props', {
+    now: new Date('2026-12-19T05:30:00Z'),
+    readFreeSamplesForDate: async ({ date, sport }) => { asked.push(['today', date, sport]); return { ok: true, rows: [] }; },
+    readFreeSampleRecord: async ({ sport }) => { asked.push(['record', sport]); return null; },
+    readRecentGradedFreeSamples: async ({ sport }) => { asked.push(['recent', sport]); return { ok: true, rows: [] }; },
+  });
+  assert.deepEqual(asked.sort(), [['recent', 'mlb'], ['record', 'mlb'], ['today', '2026-12-18', 'mlb']]);
+
+  const boom = async () => { throw new Error('db down'); };
+  const hang = () => new Promise(() => {});
+  const failed = await renderSeoPage('wnba-player-props', { readFreeSamplesForDate: boom, readFreeSampleRecord: boom, readRecentGradedFreeSamples: boom });
+  assert.match(failed, /id="seasonal-free" data-state="unavailable"/);
+  const t0 = Date.now();
+  const hung = await renderSeoPage('mlb-player-props', { timeoutMs: 50, readFreeSamplesForDate: hang, readFreeSampleRecord: hang, readRecentGradedFreeSamples: hang });
+  assert.ok(Date.now() - t0 < 2000);
+  assert.match(hung, /^<!DOCTYPE html>/);
+  assert.match(html, /id="seasonal-free" data-state="offseason"/);
+});
+
+test('Phase 4: resolvePage recognises seasonal pages by query and by path', () => {
+  assert.equal(resolvePage({ query: { page: 'mlb-player-props' } }), 'mlb-player-props');
+  assert.equal(resolvePage({ query: { page: 'WNBA-PLAYER-PROPS' } }), 'wnba-player-props');
+  assert.equal(resolvePage({ url: '/mlb-player-props/' }), 'mlb-player-props');
+  assert.equal(resolvePage({ url: '/wnba-player-props?x=1' }), 'wnba-player-props');
+  assert.equal(resolvePage({ url: '/nba-player-props/today' }), 'nba-player-props-today');
+});
+
+test('Phase 4: internal links to /mlb-player-props and /wnba-player-props across SEO pages and both index footers', () => {
+  const pages = [renderNbaPlayerPropsPage({ today: '2026-12-18' }), renderResultsPage({}), renderDailySlatePage({ today: '2026-12-18' }), mlbHtml, wnbaHtml];
+  for (const h of pages) {
+    assert.ok(h.includes('href="/mlb-player-props"'), 'missing MLB link');
+    assert.ok(h.includes('href="/wnba-player-props"'), 'missing WNBA link');
+  }
+  for (const f of ['public/index.html', 'index.html']) {
+    assert.ok(read(f).includes('href="/mlb-player-props"'), f);
+    assert.ok(read(f).includes('href="/wnba-player-props"'), f);
+  }
   assert.ok(fs.readFileSync(path.join(REPO_ROOT, 'public/index.html')).equals(fs.readFileSync(path.join(REPO_ROOT, 'index.html'))));
 });
