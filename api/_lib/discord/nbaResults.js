@@ -203,3 +203,60 @@ export function buildResultsEmbed({ date, day, rolling = null, now = new Date() 
     _shown: shown,
   };
 }
+
+// ---------- top-signals wrap-up ----------
+// The Discord post covers ONLY yesterday's top signals (the noon digest's
+// "Today's Top Signals"), each with how it did, in the order Discord showed
+// them, wins and misses alike. signals: graded signal rows from
+// api/_lib/discord/topSignals.js ({ player, market, side, line, actual, result }).
+const SIGNAL_LABEL = { win: '✅ W', loss: '❌ L', push: '➖ Push', void: '⚪ DNP' };
+
+export function signalLine(s, i) {
+  const res = normalizeResult(s.result);
+  const label = SIGNAL_LABEL[res] || '⏳ Pending';
+  const side = String(s.side || '').toUpperCase();
+  const tail = res === 'void' ? 'DNP / void (not counted)' : fmtNum(s.actual);
+  return (i + 1) + '. ' + label + ' · ' + String(s.player || 'Unknown player') + ' ' + side + ' ' +
+    fmtNum(s.line) + ' ' + marketLabel(s.market) + ' → ' + tail;
+}
+
+export function tallySignals(signals) {
+  return tally((Array.isArray(signals) ? signals : []).map(s => ({ result: s && s.result })));
+}
+
+export function buildTopSignalsEmbed({ date, signals, mode = 'posted', otherSports = [], now = new Date() }) {
+  const list = Array.isArray(signals) ? signals : [];
+  const t = tallySignals(list);
+  const lines = [];
+  lines.push("**Yesterday's Top Signals: " + (t.decided ? t.record : 'no graded signals') +
+    (t.winPct != null ? ' (' + t.winPct.toFixed(1) + '%)' : '') + '**');
+  if (mode === 'recomputed') {
+    lines.push('_Recomputed from the logged board with the digest ranking (the exact Discord post was not recorded for this date)._');
+  }
+  const notes = [];
+  if (t.voids > 0) notes.push(t.voids + ' DNP/void (not counted)');
+  if (t.pending > 0) notes.push(t.pending + ' not graded yet');
+  if (notes.length) lines.push(notes.join(' · '));
+  lines.push('');
+  if (list.length) list.forEach((s, i) => lines.push(signalLine(s, i)));
+  else lines.push('No NBA top signals were posted in Discord yesterday.');
+  const others = (Array.isArray(otherSports) ? otherSports : []).filter(Boolean);
+  if (others.length) {
+    const sports = [...new Set(others.map(p => String(p.sport || 'Other').toUpperCase()))].join(', ');
+    lines.push('', others.length + ' non-NBA top signal' + (others.length === 1 ? '' : 's') + ' (' + sports + ') not graded here.');
+  }
+  let description = lines.join('\n');
+  if (description.length > DISCORD_DESC_LIMIT) description = description.slice(0, DISCORD_DESC_LIMIT - 1) + '…';
+  return {
+    username: 'Lyrid Signals',
+    embeds: [{
+      title: 'Lyrid — NBA Top Signals Wrap-Up (' + date + ')',
+      description,
+      url: 'https://lyrid.app',
+      color: COLOR,
+      footer: { text: FOOTER_TEXT },
+      timestamp: now.toISOString(),
+    }],
+    _shown: list.length,
+  };
+}
