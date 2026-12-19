@@ -213,7 +213,7 @@ function layout({ path, title, description, ogTitle, ogDescription, current, bre
     '</main>\n' +
     '<footer class="seo-footer" role="contentinfo">\n' +
     '  <div class="seo-footer-inner">\n' +
-    '    <nav aria-label="Footer"><a href="/">Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/results">Verified results</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="https://x.com/LyridAnalytics" rel="noopener">@LyridAnalytics on X</a></nav>\n' +
+    '    <nav aria-label="Footer"><a href="/">Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/results">Verified results</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="https://x.com/LyridAnalytics" rel="noopener">@LyridAnalytics on X</a><a href="mailto:LyridAnalytics@outlook.com?subject=Lyrid%20Support">Contact us</a></nav>\n' +
     '    <p class="seo-legal" style="margin:0">' + RESPONSIBLE + ' Lyrid provides analytics for informational purposes only.</p>\n' +
     '  </div>\n' +
     '</footer>\n' +
