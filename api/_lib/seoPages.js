@@ -4,6 +4,7 @@
 //   /nba-player-props  -> renderNbaPlayerPropsPage()
 //   /results           -> renderResultsPage()
 //   /nba-player-props/today -> renderDailySlatePage() (Phase 3)
+//   /mlb-player-props, /wnba-player-props -> renderSeasonalSportPage() (Phase 4)
 //
 // Both are pure HTML strings (no client JS required), styled with the Lyrid
 // design tokens (/lyrid-tokens.css) so they match the app. Copy sells results,
@@ -212,7 +213,7 @@ function layout({ path, title, description, ogTitle, ogDescription, current, bre
     '</main>\n' +
     '<footer class="seo-footer" role="contentinfo">\n' +
     '  <div class="seo-footer-inner">\n' +
-    '    <nav aria-label="Footer"><a href="/">Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/results">Verified results</a><a href="https://x.com/LyridAnalytics" rel="noopener">@LyridAnalytics on X</a></nav>\n' +
+    '    <nav aria-label="Footer"><a href="/">Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/results">Verified results</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="https://x.com/LyridAnalytics" rel="noopener">@LyridAnalytics on X</a></nav>\n' +
     '    <p class="seo-legal" style="margin:0">' + RESPONSIBLE + ' Lyrid provides analytics for informational purposes only.</p>\n' +
     '  </div>\n' +
     '</footer>\n' +
@@ -366,7 +367,7 @@ export function renderNbaPlayerPropsPage({ today = chicagoDate(), todayRows = []
     NBA_FAQ.map((f) => '<details open><summary>' + escapeHtml(f.q) + '</summary><p>' + escapeHtml(f.a) + '</p></details>').join('\n') +
     '\n</section>\n' +
     '<section aria-labelledby="more-h">\n<h2 id="more-h">Keep exploring</h2>\n' +
-    '<div class="seo-links"><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/">Open the Lyrid app</a><a href="/results">Verified NBA prop results</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
+    '<div class="seo-links"><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/">Open the Lyrid app</a><a href="/results">Verified NBA prop results</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
     '</section>\n';
 
   return layout({ path, title, description, current: 'nba', breadcrumb: 'NBA player props', body, structured });
@@ -461,7 +462,7 @@ export function renderResultsPage({ record = null, recentRows = [] } = {}) {
     '<p>The record covers the Free preview picks only, not every call on the full board. Past results describe what happened; they do not predict future outcomes. Use Lyrid\u2019s <a href="/nba-player-props">NBA player props</a> overview to learn what the platform tracks, or open the <a href="/">Lyrid app</a> for today\u2019s slate.</p>\n' +
     '</section>\n' +
     '<section aria-labelledby="more-h">\n<h2 id="more-h">Keep exploring</h2>\n' +
-    '<div class="seo-links"><a href="/nba-player-props">NBA player props today</a><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/">Open the Lyrid app</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily results on X</a></div>\n' +
+    '<div class="seo-links"><a href="/nba-player-props">NBA player props today</a><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/">Open the Lyrid app</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily results on X</a></div>\n' +
     '</section>\n';
 
   return layout({ path, title, description, current: 'results', breadcrumb: 'Verified results', body, structured });
@@ -696,7 +697,7 @@ export function renderDailySlatePage({
     '<p>The schedule lists every NBA game on today\u2019s slate in Central time. Each day at noon CT, Lyrid saves its Free preview picks and the lines shown at that moment. The next morning at 5:00 AM CT, those picks are graded automatically from official box scores, and wins and losses are both added to the public <a href="/results">results page</a>. Past results describe what happened; they do not predict future outcomes.</p>\n' +
     '</section>\n' +
     '<section aria-labelledby="more-h">\n<h2 id="more-h">Keep exploring</h2>\n' +
-    '<div class="seo-links"><a href="/">Open the Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/results">Verified NBA prop results</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
+    '<div class="seo-links"><a href="/">Open the Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/results">Verified NBA prop results</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
     '</section>\n';
 
   return layout({
@@ -708,10 +709,261 @@ export function renderDailySlatePage({
   });
 }
 
+// ---------------------------------------------------------------- seasonal sport pages (Phase 4)
+// /mlb-player-props and /wnba-player-props.
+// Historical figures are the graded records from the combined-snapshot analysis
+// (segment_summary.csv, 2026-12-17). Sample sizes (graded picks) are always shown.
+
+export const SEASONAL_SPORTS = {
+  mlb: {
+    key: 'mlb',
+    path: '/mlb-player-props',
+    sport: 'MLB',
+    name: 'MLB player props',
+    title: 'MLB Player Props: Hits Projections & Graded Record | Lyrid',
+    description: 'MLB player prop projections with a graded 2026 track record: Hits 0.5 went 253-167 across 420 graded picks. Returning for the upcoming MLB season.',
+    ogTitle: 'MLB Player Props \u2014 Hits Projections & Graded Record | Lyrid',
+    h1: 'MLB Player Props: Hits Projections &amp; Graded Record',
+    eyebrow: 'MLB player prop analytics',
+    seasonPhrase: 'the upcoming MLB season',
+    lede: 'Lyrid is a player prop analytics platform that covers MLB alongside NBA and WNBA. For MLB, Lyrid publishes projections and clear calls on hitter props, led by the Hits 0.5 market, and keeps a graded record of how those picks finished.',
+    status: 'MLB is in its off-season right now. Lyrid\u2019s MLB player prop coverage returns for the upcoming MLB season.',
+    history: [
+      { label: 'Hits 0.5 props', record: '253-167', n: 420, pct: '60.2%', note: 'Wins-losses across 420 graded Hits 0.5 picks' },
+      { label: 'GOLD-tier Hits 0.5', record: '55-24', n: 79, pct: '69.6%', note: 'Wins-losses across 79 graded GOLD-tier Hits 0.5 picks' },
+    ],
+    historyText: [
+      'In the combined 2026 snapshot analysis, Lyrid\u2019s MLB Hits 0.5 hitter picks finished 253-167 across 420 graded picks, a 60.2% hit rate.',
+      'Within that group, picks in the GOLD tier finished 55-24 across 79 graded picks, a 69.6% hit rate. The GOLD-tier picks are a subset of the 420 Hits 0.5 picks above, not extra picks.',
+    ],
+    features: [
+      ['Hits 0.5 props', 'The core MLB hitter market on Lyrid: whether a batter records at least one hit in the game.'],
+      ['MLB hits prop analytics', 'Hitter projections for the day\u2019s MLB slate, shown with the line and a clear call for each prop.'],
+      ['Graded pick history', 'MLB picks are graded from official final box scores, and wins and losses are both kept in the record.'],
+      ['Tier labels', 'Picks carry a tier label, so you can see which calls Lyrid rated most strongly and check how each tier graded.'],
+    ],
+    faq: [
+      {
+        q: 'What are MLB player props?',
+        a: 'MLB player props are markets on an individual player\u2019s stat line in a game, such as whether a hitter records at least one hit. Lyrid publishes MLB hitter prop projections and calls, with Hits 0.5 as its core MLB market.',
+      },
+      {
+        q: 'What is Lyrid\u2019s record on MLB Hits 0.5 props?',
+        a: 'In the combined 2026 snapshot analysis, Lyrid\u2019s Hits 0.5 picks went 253-167 across 420 graded picks (60.2%). GOLD-tier Hits 0.5 picks went 55-24 across 79 graded picks (69.6%). Past results do not predict future outcomes.',
+      },
+      {
+        q: 'Are MLB player props available on Lyrid right now?',
+        a: 'MLB is in its off-season, and Lyrid\u2019s MLB player prop coverage returns for the upcoming MLB season. In the meantime, NBA player props run daily at lyrid.app/nba-player-props/today.',
+      },
+      {
+        q: 'How are Lyrid\u2019s MLB picks graded?',
+        a: 'Picks are graded against official final box-score stats using the side and line that were recorded. Wins and losses are both counted, so the record reflects every graded pick.',
+      },
+      {
+        q: 'Will Lyrid show free MLB picks and results in-season?',
+        a: 'Once MLB Free preview picks are saved and graded during the season, they will appear on this page automatically, with wins and losses listed together.',
+      },
+    ],
+  },
+  wnba: {
+    key: 'wnba',
+    path: '/wnba-player-props',
+    sport: 'WNBA',
+    name: 'WNBA player props',
+    title: 'WNBA Player Props: Projections & Assists Record | Lyrid',
+    description: 'WNBA player prop projections with a graded 2026 record: actionable picks went 371-277 across 648 graded picks, and assists Under picks went 67-30 of 97.',
+    ogTitle: 'WNBA Player Props \u2014 Projections & Graded Record | Lyrid',
+    h1: 'WNBA Player Props: Projections &amp; Graded Record',
+    eyebrow: 'WNBA player prop analytics',
+    seasonPhrase: 'the upcoming WNBA season',
+    lede: 'Lyrid is a player prop analytics platform that covers WNBA alongside NBA and MLB. For WNBA, Lyrid publishes projections and clear calls on player props such as points, rebounds, assists and combos, and keeps a graded record of how those picks finished.',
+    status: 'WNBA is in its off-season right now. Lyrid\u2019s WNBA player prop coverage returns for the upcoming WNBA season.',
+    history: [
+      { label: 'Actionable WNBA picks', record: '371-277', n: 648, pct: '57.3%', note: 'Wins-losses across 648 graded actionable picks' },
+      { label: 'Assists Under picks', record: '67-30', n: 97, pct: '69.1%', note: 'Wins-losses across 97 graded actionable assists Under picks' },
+    ],
+    historyText: [
+      'In the combined 2026 snapshot analysis, Lyrid\u2019s actionable WNBA picks (calls that were not marked Pass) finished 371-277 across 648 graded picks, a 57.3% hit rate.',
+      'Within the actionable picks, assists Under picks finished 67-30 across 97 graded picks, a 69.1% hit rate.',
+    ],
+    features: [
+      ['Points, rebounds and assists', 'Projections and calls for the core WNBA player prop markets across the slate.'],
+      ['WNBA assists props', 'Assists props are tracked on their own, so you can see how assists calls, including Under calls, have graded.'],
+      ['Combo props', 'Combination markets such as points + rebounds + assists are covered alongside the single-stat markets.'],
+      ['Graded pick history', 'WNBA picks are graded from official final box scores, and wins and losses are both kept in the record.'],
+    ],
+    faq: [
+      {
+        q: 'What are WNBA player props?',
+        a: 'WNBA player props are markets on an individual player\u2019s stat line, such as points, rebounds, assists, or combinations like points + rebounds + assists. Lyrid publishes WNBA player prop projections and calls for each slate.',
+      },
+      {
+        q: 'What is Lyrid\u2019s record on WNBA player props?',
+        a: 'In the combined 2026 snapshot analysis, Lyrid\u2019s actionable WNBA picks went 371-277 across 648 graded picks (57.3%). Actionable assists Under picks went 67-30 across 97 graded picks (69.1%). Past results do not predict future outcomes.',
+      },
+      {
+        q: 'Are WNBA player props available on Lyrid right now?',
+        a: 'WNBA is in its off-season, and Lyrid\u2019s WNBA player prop coverage returns for the upcoming WNBA season. In the meantime, NBA player props run daily at lyrid.app/nba-player-props/today.',
+      },
+      {
+        q: 'How are Lyrid\u2019s WNBA picks graded?',
+        a: 'Picks are graded against official final box-score stats using the side and line that were recorded. Wins and losses are both counted, so the record reflects every graded pick.',
+      },
+      {
+        q: 'Will Lyrid show free WNBA picks and results in-season?',
+        a: 'Once WNBA Free preview picks are saved and graded during the season, they will appear on this page automatically, with wins and losses listed together.',
+      },
+    ],
+  },
+};
+
+const SEASONAL_MARKET_LABEL = {
+  hits: 'Hits', h: 'Hits',
+  points: 'PTS', rebounds: 'REB', assists: 'AST', threes: '3PT', pra: 'PRA',
+  pts_rebs: 'P+R', pts_asts: 'P+A', rebs_asts: 'R+A',
+  runs: 'Runs', rbis: 'RBI', total_bases: 'TB', strikeouts: 'K',
+};
+
+function seasonalPickLine(p) {
+  const k = String(p.market || '').toLowerCase();
+  const mk = SEASONAL_MARKET_LABEL[k] || marketLabel(p.market);
+  return [sideLabel(p.side), num(p.line), mk].filter(Boolean).join(' ');
+}
+
+function seasonalPickList(rows, badge) {
+  const e = escapeHtml;
+  return '<ul class="seo-picks">' + rows.map(normalizePick).sort((a, b) => a.rank - b.rank).map((p) =>
+    '<li><span><span class="seo-pick-player">' + e(p.player) + '</span><span class="seo-pick-detail">' + e(seasonalPickLine(p)) + '</span></span>' +
+    (p.result ? resultBadge(p.result) : badge) + '</li>').join('') + '</ul>';
+}
+
+export function renderSeasonalFreeSection(sportKey, {
+  today = chicagoDate(), todayRows = [], todayOk = true, record = null, recentRows = [], recentOk = true,
+} = {}) {
+  const cfg = SEASONAL_SPORTS[sportKey];
+  const S = cfg.sport;
+  const e = escapeHtml;
+  const rows = (Array.isArray(todayRows) ? todayRows : []).filter((r) => r && r.player);
+  const rec = record || {};
+  const wins = Number(rec.wins) || 0;
+  const losses = Number(rec.losses) || 0;
+  const pushes = Number(rec.pushes) || 0;
+  const voids = Number(rec.voids) || 0;
+  const decided = rec.decided != null ? Number(rec.decided) || 0 : wins + losses;
+  const totalGraded = rec.totalGraded != null ? Number(rec.totalGraded) || 0 : wins + losses + pushes;
+  const minFor = Number(rec.minForHitRate) || HIT_RATE_MIN_DECIDED;
+  const settled = (Array.isArray(recentRows) ? recentRows : []).filter((r) => r && SETTLED.includes(String(r.result || '').toLowerCase()));
+  const latest = Array.isArray(rec.latestPicks) ? rec.latestPicks.filter((r) => r && SETTLED.includes(String(r.result || '').toLowerCase())) : [];
+  const hasGraded = totalGraded > 0 || settled.length > 0 || latest.length > 0;
+  const hasAny = rows.length > 0 || hasGraded;
+  const readsOk = todayOk && recentOk;
+
+  let html = '';
+  if (!hasAny) {
+    const state = readsOk ? 'offseason' : 'unavailable';
+    const msg = readsOk
+      ? '<strong>No ' + S + ' Free preview picks have been logged yet.</strong> When ' + S + ' Free preview picks start being saved and graded for ' + cfg.seasonPhrase + ', today\u2019s picks and the graded Free-pick record will appear here automatically, with wins and losses listed together.'
+      : '<strong>' + S + ' Free preview data is not available on this page right now.</strong> Once ' + S + ' Free preview picks are saved and graded for ' + cfg.seasonPhrase + ', they will be listed here.';
+    html += '<div class="seo-state" id="seasonal-free" data-state="' + state + '">' + msg + '</div>';
+    return html;
+  }
+
+  html += '<div class="seo-card" id="seasonal-free" data-state="live">';
+  html += '<div class="seo-card-head"><span class="seo-card-title">Today\u2019s Free ' + S + ' preview</span><span class="seo-card-meta">' + e(formatDateLabel(today)) + '</span></div>';
+  if (rows.length) {
+    html += seasonalPickList(rows, '<span class="seo-badge is-preview">Free preview</span>');
+  } else {
+    html += '<div class="seo-state">' + (todayOk
+      ? 'No ' + S + ' Free preview picks are saved for today yet.'
+      : 'Today\u2019s ' + S + ' Free preview could not be loaded on this page right now.') + '</div>';
+  }
+  html += '</div>';
+
+  if (hasGraded) {
+    const showPct = decided >= minFor && rec.hitRate != null && decided > 0;
+    const wl = wins + '-' + losses + (pushes ? '-' + pushes : '');
+    const pct = showPct ? (Number(rec.hitRate) * 100).toFixed(1) + '%' : 'After ' + minFor + ' decided';
+    const pctNote = showPct ? 'Wins \u00f7 decided picks (' + decided + ' decided)' : decided + ' of ' + minFor + ' decided picks so far';
+    html += '<div class="seo-stats" id="seasonal-record" data-state="' + (showPct ? 'hit-rate' : 'small-sample') + '" style="margin-top:14px">' +
+      '<div class="seo-stat"><div class="seo-stat-lbl">Free ' + S + ' picks record</div><div class="seo-stat-val">' + e(wl) + '</div><div class="seo-stat-note">Wins-Losses' + (pushes ? '-Pushes' : '') + (voids ? ' \u00b7 ' + voids + ' void' : '') + '</div></div>' +
+      '<div class="seo-stat"><div class="seo-stat-lbl">Graded picks</div><div class="seo-stat-val">' + e(totalGraded) + '</div><div class="seo-stat-note">Wins, losses and pushes</div></div>' +
+      '<div class="seo-stat"><div class="seo-stat-lbl">Hit rate</div><div class="seo-stat-val"' + (showPct ? '' : ' style="font-size:16px;font-family:var(--font-sans);padding-top:8px"') + '>' + e(pct) + '</div><div class="seo-stat-note">' + e(pctNote) + '</div></div>' +
+      '</div>';
+    const list = settled.length ? settled : latest;
+    if (list.length) {
+      html += '<h3 style="margin-top:18px">Recent graded Free ' + S + ' picks</h3>' +
+        '<div class="seo-table-wrap"><table class="seo-table"><caption>Recent graded Free ' + S + ' picks, wins and losses</caption>' +
+        '<thead><tr><th scope="col">Date</th><th scope="col">Pick</th><th scope="col">Line</th><th scope="col">Actual</th><th scope="col">Result</th></tr></thead><tbody>' +
+        list.map(normalizePick).map((p) => '<tr><td class="mono">' + e(p.date || '') + '</td><td>' + e(p.player) + '</td><td class="mono">' + e(seasonalPickLine(p)) + '</td><td class="mono">' + e(num(p.actual) != null ? num(p.actual) : '\u2014') + '</td><td>' + resultBadge(p.result) + '</td></tr>').join('') +
+        '</tbody></table></div>';
+    }
+  }
+  return html;
+}
+
+export function renderSeasonalSportPage(sportKey, opts = {}) {
+  const cfg = SEASONAL_SPORTS[sportKey];
+  if (!cfg) throw new Error('unknown seasonal sport: ' + sportKey);
+  const path = cfg.path;
+  const { title, description } = cfg;
+  const e = escapeHtml;
+  const structured = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      webPageLd({ path, title, description }),
+      breadcrumbLd(path, cfg.name),
+      {
+        '@type': 'FAQPage',
+        '@id': SITE + path + '#faq',
+        mainEntity: cfg.faq.map((f) => ({
+          '@type': 'Question',
+          name: f.q,
+          acceptedAnswer: { '@type': 'Answer', text: f.a },
+        })),
+      },
+    ],
+  };
+
+  const other = sportKey === 'mlb' ? SEASONAL_SPORTS.wnba : SEASONAL_SPORTS.mlb;
+
+  const body =
+    '<p class="seo-eyebrow">' + cfg.eyebrow + '</p>\n' +
+    '<h1>' + cfg.h1 + '</h1>\n' +
+    '<p class="seo-lede">' + e(cfg.lede) + '</p>\n' +
+    '<div class="seo-state" id="season-status" data-state="offseason"><strong>' + cfg.sport + ' season status: off-season.</strong> ' + e(cfg.status) +
+    ' NBA player props are running daily right now: see <a href="/nba-player-props/today">today\u2019s NBA slate</a> and the <a href="/nba-player-props">NBA player props</a> overview.</div>\n' +
+    '<div class="seo-actions" style="margin-top:16px"><a class="seo-btn seo-btn-primary" href="/nba-player-props/today">See today\u2019s NBA props</a><a class="seo-btn seo-btn-secondary" href="/">Open the Lyrid app</a></div>\n' +
+    '<section aria-labelledby="hist-h">\n<h2 id="hist-h">' + cfg.sport + ' graded record from the 2026 season</h2>\n' +
+    '<div class="seo-grid" id="historical-record">' + cfg.history.map((h) =>
+      '<div class="seo-stat"><div class="seo-stat-lbl">' + e(h.label) + '</div><div class="seo-stat-val">' + e(h.record) + ' <span style="font-size:16px;color:var(--text-secondary)">(' + e(h.pct) + ')</span></div><div class="seo-stat-note">' + e(h.note) + '</div></div>').join('') + '</div>\n' +
+    cfg.historyText.map((t) => '<p>' + e(t) + '</p>').join('\n') +
+    '\n<p style="font-size:14px">Records are wins-losses from graded picks in Lyrid\u2019s combined 2026 data snapshots (through Dec 17, 2026). Past results describe what happened; they do not predict future outcomes.</p>\n' +
+    '</section>\n' +
+    '<section aria-labelledby="tracks-h">\n<h2 id="tracks-h">What Lyrid tracks for ' + cfg.name + '</h2>\n' +
+    '<div class="seo-grid">' + cfg.features.map(([h, p]) => '<div class="seo-feature"><h3>' + e(h) + '</h3><p>' + e(p) + '</p></div>').join('') + '</div>\n' +
+    '</section>\n' +
+    '<section aria-labelledby="free-h">\n<h2 id="free-h">Free ' + cfg.sport + ' preview picks &amp; results</h2>\n' +
+    renderSeasonalFreeSection(sportKey, opts) +
+    '\n</section>\n' +
+    '<section class="seo-faq" aria-labelledby="faq-h">\n<h2 id="faq-h">' + cfg.sport + ' player props FAQ</h2>\n' +
+    cfg.faq.map((f) => '<details open><summary>' + e(f.q) + '</summary><p>' + e(f.a) + '</p></details>').join('\n') +
+    '\n</section>\n' +
+    '<section aria-labelledby="more-h">\n<h2 id="more-h">Keep exploring</h2>\n' +
+    '<div class="seo-links"><a href="/nba-player-props">NBA player props</a><a href="/nba-player-props/today">Today\u2019s NBA slate</a><a href="/results">Verified NBA results</a><a href="' + other.path + '">' + other.sport + ' player props</a><a href="/">Open the Lyrid app</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
+    '</section>\n';
+
+  return layout({ path, title, description, ogTitle: cfg.ogTitle, current: sportKey, breadcrumb: cfg.name, body, structured });
+}
+
+export function renderMlbPlayerPropsPage(opts = {}) { return renderSeasonalSportPage('mlb', opts); }
+export function renderWnbaPlayerPropsPage(opts = {}) { return renderSeasonalSportPage('wnba', opts); }
+
 export default {
   renderNbaPlayerPropsPage,
   renderResultsPage,
   renderDailySlatePage,
+  renderMlbPlayerPropsPage,
+  renderWnbaPlayerPropsPage,
   renderResultsRecord,
   renderTodayFreePicks,
   chicagoDate,

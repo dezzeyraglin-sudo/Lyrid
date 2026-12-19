@@ -1,9 +1,11 @@
 // api/seo-page.js
 //
-// Server-rendered SEO landing pages (Phase 2 + Phase 3), reached through vercel.json rewrites:
+// Server-rendered SEO landing pages (Phase 2 + Phase 3 + Phase 4), reached through vercel.json rewrites:
 //   /nba-player-props, /nba-player-props/        -> /api/seo-page?page=nba-player-props
 //   /results, /results/                          -> /api/seo-page?page=results
 //   /nba-player-props/today, /nba-player-props/today/ -> /api/seo-page?page=nba-player-props-today
+//   /mlb-player-props, /mlb-player-props/      -> /api/seo-page?page=mlb-player-props
+//   /wnba-player-props, /wnba-player-props/    -> /api/seo-page?page=wnba-player-props
 //
 // Returns full HTML on first response so Googlebot and visitors see real content
 // and live Free-sample data without JavaScript. Cached at the edge for 5 minutes.
@@ -14,6 +16,8 @@ import {
   renderNbaPlayerPropsPage,
   renderResultsPage,
   renderDailySlatePage,
+  renderMlbPlayerPropsPage,
+  renderWnbaPlayerPropsPage,
   chicagoDate,
   CACHE_CONTROL,
 } from './_lib/seoPages.js';
@@ -25,7 +29,8 @@ import {
 } from './_lib/freeSampleLog.js';
 import { fetchNbaSlateForDate } from './_lib/nbaSlateSeo.js';
 
-export const SEO_PAGES = ['nba-player-props', 'results', 'nba-player-props-today'];
+export const SEO_PAGES = ['nba-player-props', 'results', 'nba-player-props-today', 'mlb-player-props', 'wnba-player-props'];
+export const SEASONAL_PAGE_SPORT = { 'mlb-player-props': 'mlb', 'wnba-player-props': 'wnba' };
 export const DATA_TIMEOUT_MS = 4000;
 
 export function resolvePage(req) {
@@ -82,6 +87,26 @@ export async function renderSeoPage(page, deps = {}) {
     });
   }
 
+  if (SEASONAL_PAGE_SPORT[page]) {
+    const sport = SEASONAL_PAGE_SPORT[page];
+    const render = sport === 'mlb' ? renderMlbPlayerPropsPage : renderWnbaPlayerPropsPage;
+    const today = chicagoDate(now);
+    const ms = deps.timeoutMs || DATA_TIMEOUT_MS;
+    const [todayData, record, recent] = await Promise.all([
+      withTimeout(Promise.resolve().then(() => readForDate({ date: today, sport })), ms, { ok: false, rows: [] }),
+      withTimeout(Promise.resolve().then(() => readRecord({ sport })), ms, null),
+      withTimeout(Promise.resolve().then(() => readRecent({ sport, limit: 40 })), ms, { ok: false, rows: [] }),
+    ]);
+    return render({
+      today,
+      todayRows: todayData && Array.isArray(todayData.rows) ? todayData.rows : [],
+      todayOk: Boolean(todayData && todayData.ok),
+      record,
+      recentRows: recent && Array.isArray(recent.rows) ? recent.rows : [],
+      recentOk: Boolean(recent && recent.ok),
+    });
+  }
+
   if (page === 'nba-player-props') {
     const today = chicagoDate(now);
     const todayData = await safe(readForDate({ date: today, sport: 'nba' }), { ok: false, rows: [] });
@@ -119,7 +144,9 @@ export default async function handler(req, res) {
     html = await renderSeoPage(page);
   } catch (e) {
     console.error('[seo-page] render failed', (e && e.message) || e);
-    html = page === 'results'
+    html = SEASONAL_PAGE_SPORT[page]
+      ? (page === 'mlb-player-props' ? renderMlbPlayerPropsPage : renderWnbaPlayerPropsPage)({ todayOk: false, recentOk: false })
+      : page === 'results'
       ? renderResultsPage({})
       : page === 'nba-player-props-today'
         ? renderDailySlatePage({ slateOk: false, todayOk: false })
