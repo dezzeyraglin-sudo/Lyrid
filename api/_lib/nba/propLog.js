@@ -165,7 +165,7 @@ async function readAll(query) {
 // Every logged row for one slate date (graded or not).
 export async function readRowsForDate(date) {
   const q = (cols) => `select=${cols}&date=eq.${encodeURIComponent(date)}&order=pick_id.asc`;
-  const base = 'pick_id,date,player,player_id,market,side,line,result,actual';
+  const base = 'pick_id,date,player,player_id,market,side,line,projection,logged_at,result,actual';
   const r = await readAll(q(base + ',verdict'));
   // Before the verdict migration is applied, read the legacy columns instead.
   if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {

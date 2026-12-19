@@ -1,8 +1,13 @@
 // api/cron/post-nba-results.js
 // -----------------------------------------------------------------------------
-// Morning cron: posts "Lyrid — NBA Results Wrap-Up (YYYY-MM-DD)" for YESTERDAY's
-// graded NBA picks (nba_prop_log, settled by api/cron/nba-grade at 11:00 UTC)
-// to Discord.
+// Morning cron: posts "Lyrid — NBA Top Signals Wrap-Up (YYYY-MM-DD)" for
+// YESTERDAY's top signals only — the plays in yesterday's noon Discord
+// "Today's Top Signals" digest — with how each one did and their record.
+// The exact posted plays come from discord_digest_posts (written by
+// api/cron/post-digest.js); when that record is missing the top signals are
+// recomputed from nba_prop_log with the digest's ranking and labelled.
+// Full-board grading (nba_prop_log, settled by api/cron/nba-grade at 11:00 UTC)
+// is untouched, and the full-board record stays in this cron's JSON / logs.
 //
 // Timing: scheduled in vercel.json at 11:30 and 12:30 UTC. It posts when the
 // America/Chicago hour is 6 (6:30 AM CT). In CST only the 12:30 UTC run is
@@ -28,8 +33,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { readRowsForDate, readSettledThrough, logConfigured, tallyByVerdict } from '../_lib/nba/propLog.js';
 import {
-  chicagoNow, inPostWindow, resultDate, tally, buildResultsEmbed, bannedCopyHits, payloadText, POST_HOUR,
+  chicagoNow, inPostWindow, resultDate, tally, buildTopSignalsEmbed, tallySignals, bannedCopyHits, payloadText, POST_HOUR,
 } from '../_lib/discord/nbaResults.js';
+import { resolveTopSignals } from '../_lib/discord/topSignals.js';
 
 // Test seam: lets tests stub the clock. Unused in production.
 export const _test = { now: null };
@@ -104,7 +110,7 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, skipped: 'no_graded_picks', ...clock, rows: day.total, voids: day.voids, pending: day.pending, dry_run: dry || undefined });
   }
 
-  // Rolling verified record through the result date. Optional: omitted if unreadable.
+  // Full-board rolling record through the result date: audit JSON / logs only.
   let rolling = null;
   const rollRead = await readSettledThrough(date);
   if (rollRead.ok) {
@@ -117,16 +123,32 @@ export default async function handler(req, res) {
     log('rolling_unavailable', { ...clock, error: rollRead.error });
   }
 
-  const payload = buildResultsEmbed({ date, day, rolling, now: _test.now || new Date() });
+  // Discord post: ONLY yesterday's top signals (the noon "Today's Top Signals"
+  // digest). Exact posted plays when recorded; otherwise recomputed + labelled.
+  const top = await resolveTopSignals({ date, rows: dayRead.rows });
+  const topTally = tallySignals(top.signals);
+  const payload = buildTopSignalsEmbed({
+    date, signals: top.signals, mode: top.mode, otherSports: top.otherSports, now: _test.now || new Date(),
+  });
   const hits = bannedCopyHits(payloadText(payload));
   const summary = {
+    // Full-board audit stats (unchanged; the NBA audit uses these).
     record: day.record, win_pct: day.winPct, wins: day.wins, losses: day.losses, pushes: day.pushes,
-    voids: day.voids, pending: day.pending, picks_shown: payload._shown,
+    voids: day.voids, pending: day.pending,
     rolling_record: rolling ? rolling.record : null,
     // Audit only (JSON response / logs): the day's record split by stored
     // TAKE / LEAN / AVOID verdict. The Discord wrap-up copy is unchanged.
     by_verdict: Object.fromEntries(Object.entries(tallyByVerdict(dayRead.rows))
       .map(([v, t]) => [v, { record: t.record, total: t.total, voids: t.voids, pending: t.pending }])),
+    picks_shown: payload._shown,
+    // What the Discord post covers.
+    discord_scope: 'top_signals',
+    top_signals: {
+      mode: top.mode, reason: top.reason, count: top.signals.length,
+      record: topTally.record, wins: topTally.wins, losses: topTally.losses, pushes: topTally.pushes,
+      voids: topTally.voids, pending: topTally.pending, other_sports: top.otherSports.length,
+      picks: top.signals.map(s => ({ player: s.player, market: s.market, side: s.side, line: s.line, actual: s.actual, result: s.result || 'pending', matched: s.matched })),
+    },
   };
   const { _shown, ...publicPayload } = payload;
 

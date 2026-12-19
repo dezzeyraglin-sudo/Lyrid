@@ -250,8 +250,9 @@ test('posts yesterday\'s wrap-up at 6:30 AM CST and claims dedup', async () => {
   assert.equal(discordPosts.length, 1);
   assert.match(discordPosts[0].url, /\/publish$/);
   const e = discordPosts[0].body.embeds[0];
-  assert.equal(e.title, 'Lyrid — NBA Results Wrap-Up (2026-12-17)');
-  assert.match(e.description, /Season to date: 3-1-1/); // Dec 10 win included, Dec 18 excluded
+  assert.equal(e.title, 'Lyrid — NBA Top Signals Wrap-Up (2026-12-17)');
+  assert.equal(r.body.rolling_record, '3-1-1'); // full-board audit stat kept in JSON: Dec 10 win included, Dec 18 excluded
+  assert.doesNotMatch(e.description, /Season to date/);
   assert.equal(discordPosts[0].body._shown, undefined);
   assert.deepEqual(published, ['nba-results-2026-12-17']);
 });
@@ -325,7 +326,7 @@ test('?dry=1 builds payload without posting or writing dedup, any time', async (
   const r = await call({ dry: '1' });
   assert.equal(r.body.dry_run, true);
   assert.equal(r.body.record, '2-1-1');
-  assert.equal(r.body.payload.embeds[0].title, 'Lyrid — NBA Results Wrap-Up (2026-12-17)');
+  assert.equal(r.body.payload.embeds[0].title, 'Lyrid — NBA Top Signals Wrap-Up (2026-12-17)');
   assert.equal(r.body.dedup, 'not_claimed');
   assert.equal(r.body.webhook, 'DISCORD_PUBLISH_WEBHOOK');
   assert.equal(discordPosts.length, 0);

@@ -25,6 +25,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { buildServerDigest } from '../_lib/digest/serverDigest.js';
 import { lockFreeSamples } from '../_lib/freeSampleLog.js';
+import { recordDigestPost } from '../_lib/discord/topSignals.js';
 
 const TIER_COLOR = { elite: 16742973, platinum: 6740200, gold: 13041469, verified: 6740200 };
 const POST_HOUR = 12;      // noon Central
@@ -214,8 +215,17 @@ export default async function handler(req, res) {
     dedup = error ? `claimed (release failed: ${error.message})` : 'released_after_failure';
   }
 
-  log(anySent ? 'posted' : 'post_failed', { date, source, plays: plays.length, channels, dedup });
+  // Record exactly which top signals Discord showed, so tomorrow's 6:30 AM CT
+  // results wrap-up can grade these exact plays. Best-effort: never affects the post.
+  let digestRecorded = null;
+  if (channels.discord === 'sent') {
+    const rec = await recordDigestPost({ date, source, plays });
+    digestRecorded = rec.ok ? true : false;
+    if (!rec.ok) log('digest_record_failed', { date, error: rec.error, table_missing: rec.missing || undefined });
+  }
+
+  log(anySent ? 'posted' : 'post_failed', { date, source, plays: plays.length, channels, dedup, digest_recorded: digestRecorded });
   return res.status(anySent ? 200 : 502).json({
-    date, central_hour: hour, catch_up: hour !== POST_HOUR, source, plays: plays.length, free_samples_locked: freeSamplesLocked, sports, channels, dedup, db,
+    date, central_hour: hour, catch_up: hour !== POST_HOUR, source, plays: plays.length, free_samples_locked: freeSamplesLocked, sports, channels, dedup, digest_recorded: digestRecorded, db,
   });
 }
