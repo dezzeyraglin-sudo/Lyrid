@@ -402,3 +402,52 @@ export default {
   summarizeFreeSampleRows,
   readFreeSampleRecord,
 };
+
+// ---------------------------------------------------------------------------
+// Read-only helpers for the public SEO pages (/nba-player-props, /results).
+// Both never throw and return { ok: false, rows: [] } when env/table is missing.
+// ---------------------------------------------------------------------------
+
+async function readRows(url, { env = process.env, fetchImpl = fetch } = {}) {
+  const cfg = getConfig(env);
+  if (!cfg.ok) return { ok: false, rows: [] };
+  try {
+    const res = await fetchImpl(url, { headers: headers(cfg.key) });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      console.warn(`[free-sample-log] seo read failed (${res.status}): ${txt.slice(0, 200)}`);
+      return { ok: false, rows: [] };
+    }
+    const rows = await res.json().catch(() => null);
+    if (!Array.isArray(rows)) return { ok: false, rows: [] };
+    return { ok: true, rows };
+  } catch (e) {
+    console.warn('[free-sample-log] seo read error:', (e && e.message) || e);
+    return { ok: false, rows: [] };
+  }
+}
+
+const SEO_SELECT = 'date,sport,rank,player,market,side,line,actual,result';
+
+/**
+ * Recent settled (graded) Free-sample rows across dates, newest first.
+ * Returns every result type (win, loss, push, void) so nothing is cherry-picked.
+ */
+export async function readRecentGradedFreeSamples({ sport = 'nba', limit = 40, env = process.env, fetchImpl = fetch } = {}) {
+  const s = encodeURIComponent(String(sport || 'nba').trim().toLowerCase());
+  const n = Math.max(1, Math.min(200, Number(limit) || 40));
+  const cfg = getConfig(env);
+  if (!cfg.ok) return { ok: false, rows: [] };
+  return readRows(`${cfg.base}/rest/v1/${TABLE}?select=${SEO_SELECT}&sport=eq.${s}&result=not.is.null&order=date.desc,rank.asc&limit=${n}`, { env, fetchImpl });
+}
+
+/**
+ * The Free preview picks snapshotted for one date (graded or not).
+ */
+export async function readFreeSamplesForDate({ date, sport = 'nba', env = process.env, fetchImpl = fetch } = {}) {
+  if (!date) return { ok: false, rows: [] };
+  const s = encodeURIComponent(String(sport || 'nba').trim().toLowerCase());
+  const cfg = getConfig(env);
+  if (!cfg.ok) return { ok: false, rows: [] };
+  return readRows(`${cfg.base}/rest/v1/${TABLE}?select=${SEO_SELECT}&sport=eq.${s}&date=eq.${encodeURIComponent(date)}&order=rank.asc&limit=10`, { env, fetchImpl });
+}
