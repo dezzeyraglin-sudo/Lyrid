@@ -12,11 +12,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import handler, { resolvePage, renderSeoPage } from '../api/seo-page.js';
+import { fetchNbaSlateForDate, SLATE_TIMEOUT_MS } from '../api/_lib/nbaSlateSeo.js';
 import {
   renderNbaPlayerPropsPage,
   renderResultsPage,
   chicagoDate,
   NBA_FAQ,
+  renderDailySlatePage,
+  formatMonthDayYear,
 } from '../api/_lib/seoPages.js';
 import { summarizeFreeSampleRows, HIT_RATE_MIN_DECIDED } from '../api/_lib/freeSampleLog.js';
 
@@ -313,12 +316,12 @@ test('chicagoDate uses America/Chicago', () => {
 
 // ---- sitemap, routing, links, parity --------------------------------------
 
-test('sitemap.xml lists /, /nba-player-props and /results', () => {
+test('sitemap.xml lists /, /nba-player-props, /nba-player-props/today and /results', () => {
   const locs = [...read('public/sitemap.xml').matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
-  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/results']);
+  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/nba-player-props/today', 'https://lyrid.app/results']);
 });
 
-test('vercel.json routes the four SEO paths to api/seo-page without touching existing routes', () => {
+test('vercel.json routes the six SEO paths to api/seo-page without touching existing routes', () => {
   const cfg = JSON.parse(read('vercel.json'));
   assert.equal(cfg.outputDirectory, 'public');
   const map = Object.fromEntries((cfg.rewrites || []).map((r) => [r.source, r.destination]));
@@ -327,7 +330,9 @@ test('vercel.json routes the four SEO paths to api/seo-page without touching exi
   assert.equal(map['/nba-player-props/'], '/api/seo-page?page=nba-player-props');
   assert.equal(map['/results'], '/api/seo-page?page=results');
   assert.equal(map['/results/'], '/api/seo-page?page=results');
-  assert.equal(cfg.rewrites.length, 5, 'no extra/catch-all rewrites');
+  assert.equal(map['/nba-player-props/today'], '/api/seo-page?page=nba-player-props-today');
+  assert.equal(map['/nba-player-props/today/'], '/api/seo-page?page=nba-player-props-today');
+  assert.equal(cfg.rewrites.length, 7, 'no extra/catch-all rewrites');
   for (const rw of cfg.rewrites) {
     assert.ok(!/robots|sitemap|google|\(\.\*\)|\.\*|^\/api/.test(rw.source), 'rewrite ' + rw.source + ' could swallow static files or API routes');
   }
@@ -348,5 +353,226 @@ test('homepage links to both landing pages and index copies stay identical', () 
   const pub = read('public/index.html');
   assert.ok(pub.includes('href="/nba-player-props"'));
   assert.ok(pub.includes('href="/results"'));
+  assert.ok(pub.includes('href="/nba-player-props/today"'));
+  assert.ok(fs.readFileSync(path.join(REPO_ROOT, 'public/index.html')).equals(fs.readFileSync(path.join(REPO_ROOT, 'index.html'))));
+});
+
+// ---- Phase 3: daily /nba-player-props/today slate page --------------------
+
+const games19 = [
+  {
+    id: '401910145', start: '2026-12-19T23:00Z', state: 'pre', statusName: 'STATUS_SCHEDULED', statusDetail: '12/19 - 6:00 PM EST', completed: false,
+    home: { abbr: 'CHA', name: 'Charlotte Hornets', score: 0 }, away: { abbr: 'POR', name: 'Portland Trail Blazers', score: 0 },
+    venue: 'Spectrum Center', city: 'Charlotte', region: 'NC',
+  },
+  {
+    id: '401910146', start: '2026-12-20T01:00Z', state: 'in', statusName: 'STATUS_IN_PROGRESS', statusDetail: 'Q3 4:12', completed: false,
+    home: { abbr: 'DAL', name: 'Dallas Mavericks', score: 70 }, away: { abbr: 'CHI', name: 'Chicago Bulls', score: 66 },
+    venue: 'American Airlines Center', city: 'Dallas', region: 'TX',
+  },
+  {
+    id: '401910147', start: '2026-12-19T22:00Z', state: 'post', statusName: 'STATUS_FINAL', statusDetail: 'Final', completed: true,
+    home: { abbr: 'DEN', name: 'Denver Nuggets', score: 120 }, away: { abbr: 'LAL', name: 'Los Angeles Lakers', score: 111 },
+    venue: 'Ball Arena', city: 'Denver', region: 'CO',
+  },
+];
+
+const todayPicks = [
+  { date: '2026-12-19', rank: 1, game_id: '401910145', player: 'Sample Guard', market: 'points', side: 'over', line: 24.5, projection: 27.1, actual: null, result: null },
+  { date: '2026-12-19', rank: 2, game_id: '401910147', player: 'Sample Forward', market: 'rebounds', side: 'under', line: 8.5, projection: 7.2, actual: 6, result: 'win' },
+];
+
+const PRE_NOON = new Date('2026-12-19T16:00:00Z'); // 10:00 AM CT
+const AFTERNOON = new Date('2026-12-19T20:00:00Z'); // 2:00 PM CT
+
+function dailyHtml(opts = {}) {
+  return renderDailySlatePage({ today: '2026-12-19', now: AFTERNOON, games: games19, slateOk: true, ...opts });
+}
+
+function stateOf(html, id) {
+  const m = html.match(new RegExp('id="' + id + '" data-state="([a-z-]+)"'));
+  assert.ok(m, 'missing #' + id);
+  return m[1];
+}
+
+function assertDailyHead(html, label) {
+  assert.match(html, /^<!DOCTYPE html>\n<html lang="en">/);
+  assert.equal((html.match(/<h1[\s>]/g) || []).length, 1);
+  assert.equal(titleOf(html), 'NBA Player Props Today (' + label + ') \u2014 Live Slate & Free Picks | Lyrid');
+  assert.match(html, new RegExp('<h1>NBA Player Props Today \u2014 ' + esc(label) + '</h1>'));
+  assert.ok(one(html, 'name', 'description').includes(label), 'description carries the CT date');
+  const canon = [...headOf(html).matchAll(/<link\s+rel="canonical"\s+href="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(canon, ['https://lyrid.app/nba-player-props/today']);
+  assert.equal(one(html, 'name', 'robots'), 'index, follow');
+  assert.equal(one(html, 'property', 'og:url'), 'https://lyrid.app/nba-player-props/today');
+  assert.ok(one(html, 'property', 'og:title').includes(label));
+  assert.ok(one(html, 'property', 'og:description').length > 40);
+  assert.equal(one(html, 'name', 'twitter:site'), '@LyridAnalytics');
+  assert.ok(one(html, 'name', 'twitter:title').includes(label));
+  assert.ok(visibleText(html).includes('21+ | Bet responsibly.'));
+  const text = visibleText(html);
+  for (const re of BANNED) assert.ok(!re.test(text), 'daily page contains banned wording ' + re);
+  for (const re of METHODOLOGY) assert.ok(!re.test(text), 'daily page may leak methodology ' + re);
+  assert.ok(!/\blocks?\b/i.test(html.replace(/<style>[\s\S]*?<\/style>/g, ' ')), 'no "lock" anywhere in the markup');
+  for (const href of ['href="/"', 'href="/nba-player-props"', 'href="/results"']) assert.ok(html.includes(href), href);
+}
+
+test('daily page: dynamic CT date in title, h1 and description, canonical, OG/X tags, JSON-LD', () => {
+  const html = dailyHtml({ todayRows: todayPicks });
+  assertDailyHead(html, 'Dec 19, 2026');
+  const data = jsonLdOf(html);
+  assert.equal(data['@context'], 'https://schema.org');
+  const types = data['@graph'].map((n) => n['@type']);
+  assert.equal(types[0], 'WebPage');
+  assert.equal(types[1], 'BreadcrumbList');
+  assert.deepEqual(types.slice(2), ['SportsEvent', 'SportsEvent', 'SportsEvent']);
+  const bc = data['@graph'][1].itemListElement;
+  assert.deepEqual(bc.map((x) => x.item), ['https://lyrid.app/', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/nba-player-props/today']);
+  assert.deepEqual(bc.map((x) => x.position), [1, 2, 3]);
+  assert.equal(bc[2].name, 'Today\u2019s Slate');
+  const ev = data['@graph'][2];
+  assert.equal(ev.name, 'Portland Trail Blazers at Charlotte Hornets');
+  assert.equal(ev.startDate, '2026-12-19T23:00:00.000Z');
+  assert.equal(ev.homeTeam.name, 'Charlotte Hornets');
+  assert.equal(ev.location.name, 'Spectrum Center');
+  assert.match(html, /<nav class="seo-crumbs"[\s\S]*?href="\/nba-player-props"/);
+  // Date follows Central time, not UTC
+  assert.equal(formatMonthDayYear(chicagoDate(new Date('2026-12-20T05:30:00Z'))), 'Dec 19, 2026');
+  assert.equal(formatMonthDayYear(chicagoDate(new Date('2026-12-20T06:30:00Z'))), 'Dec 20, 2026');
+});
+
+test('daily page state: games + saved Free picks (with matchup, projection and graded result)', () => {
+  const html = dailyHtml({ todayRows: todayPicks });
+  assert.equal(stateOf(html, 'todays-slate'), 'games');
+  assert.equal(stateOf(html, 'todays-free-picks'), 'picks');
+  const text = visibleText(html);
+  assert.ok(text.includes('Portland Trail Blazers @ Charlotte Hornets'));
+  assert.ok(text.includes('5:00 PM CT'), 'tipoff shown in CT');
+  assert.ok(text.includes('Live 66\u201370'));
+  assert.ok(text.includes('Final 111\u2013120'));
+  assert.ok(text.includes('Sample Guard'));
+  assert.ok(text.includes('POR @ CHA'));
+  assert.ok(text.includes('Over 24.5 PTS'));
+  assert.ok(text.includes('27.1'));
+  assert.ok(text.includes('Under 8.5 REB'));
+  assert.match(html, /seo-badge is-win">Win/);
+});
+
+test('daily page state: games + pre-noon pending Free picks', () => {
+  const html = dailyHtml({ now: PRE_NOON, todayRows: [] });
+  assert.equal(stateOf(html, 'todays-slate'), 'games');
+  assert.equal(stateOf(html, 'todays-free-picks'), 'pre-noon');
+  assert.ok(visibleText(html).includes('noon CT snapshot'));
+  const later = dailyHtml({ now: AFTERNOON, todayRows: [] });
+  assert.equal(stateOf(later, 'todays-free-picks'), 'pending');
+});
+
+test('daily page state: off-day with 0 games shows a clean message and no SportsEvent', () => {
+  const html = dailyHtml({ games: [], slateOk: true, todayRows: [] });
+  assertDailyHead(html, 'Dec 19, 2026');
+  assert.equal(stateOf(html, 'todays-slate'), 'off-day');
+  assert.ok(visibleText(html).includes('No NBA games on the schedule today \u2014 check back tomorrow'));
+  assert.ok(!jsonLdOf(html)['@graph'].some((n) => n['@type'] === 'SportsEvent'));
+});
+
+test('daily page state: upstream failures show fallback states', () => {
+  const html = dailyHtml({ games: [], slateOk: false, todayRows: [], todayOk: false, record: null });
+  assertDailyHead(html, 'Dec 19, 2026');
+  assert.equal(stateOf(html, 'todays-slate'), 'unavailable');
+  assert.equal(stateOf(html, 'todays-free-picks'), 'unavailable');
+  assert.equal(stateOf(html, 'results-teaser'), 'unavailable');
+  assert.ok(!visibleText(html).includes('No NBA games on the schedule today'), 'failure is not reported as an off-day');
+});
+
+test('daily page results teaser: running W-L, hit rate only at 30+ decided picks', () => {
+  const empty = dailyHtml({ record: { ok: true, available: true, wins: 0, losses: 0, totalGraded: 0, decided: 0 } });
+  assert.equal(stateOf(empty, 'results-teaser'), 'empty');
+  const small = dailyHtml({ record: summarizeFreeSampleRows(rowsFor(Array.from({ length: 12 }, (_, i) => (i % 3 ? 'win' : 'loss')))) });
+  assert.equal(stateOf(small, 'results-teaser'), 'small-sample');
+  const strip = visibleText(small.slice(small.indexOf('id="results-teaser"'), small.indexOf('id="daily-h"')));
+  assert.ok(strip.includes('8-4'), strip);
+  assert.ok(!/\d+(\.\d+)?%/.test(strip), 'no % before 30 decided');
+  const big = dailyHtml({ record: summarizeFreeSampleRows(rowsFor(Array.from({ length: 40 }, (_, i) => (i % 4 ? 'win' : 'loss')))) });
+  assert.equal(stateOf(big, 'results-teaser'), 'hit-rate');
+  assert.match(visibleText(big), /Hit rate \d+(\.\d+)?%/);
+});
+
+test('daily handler: 200 text/html with edge caching, even when every data source fails or hangs', async () => {
+  const res = mockRes();
+  await handler({ method: 'GET', query: { page: 'nba-player-props-today' }, url: '/api/seo-page?page=nba-player-props-today' }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['content-type'], 'text/html; charset=utf-8');
+  assert.equal(res.headers['cache-control'], 'public, s-maxage=300, stale-while-revalidate=600');
+  assert.match(res.body, /^<!DOCTYPE html>/);
+
+  const boom = async () => { throw new Error('upstream down'); };
+  const failed = await renderSeoPage('nba-player-props-today', {
+    now: AFTERNOON, fetchNbaSlateForDate: boom, readFreeSampleDetailsForDate: boom, readFreeSampleRecord: boom,
+  });
+  assertDailyHead(failed, 'Dec 19, 2026');
+  assert.equal(stateOf(failed, 'todays-slate'), 'unavailable');
+
+  const hang = () => new Promise(() => {});
+  const t0 = Date.now();
+  const hung = await renderSeoPage('nba-player-props-today', {
+    now: AFTERNOON, timeoutMs: 50, fetchNbaSlateForDate: hang, readFreeSampleDetailsForDate: hang, readFreeSampleRecord: hang,
+  });
+  assert.ok(Date.now() - t0 < 2000, 'hung sources are cut off by the timeout');
+  assert.equal(stateOf(hung, 'todays-slate'), 'unavailable');
+
+  let askedSlate = null;
+  let askedPicks = null;
+  const ok = await renderSeoPage('nba-player-props-today', {
+    now: new Date('2026-12-20T05:30:00Z'), // 11:30 PM CT Dec 19
+    fetchNbaSlateForDate: async ({ date }) => { askedSlate = date; return { ok: true, games: games19 }; },
+    readFreeSampleDetailsForDate: async ({ date }) => { askedPicks = date; return { ok: true, rows: todayPicks }; },
+    readFreeSampleRecord: async () => ({ ok: true, available: true, wins: 0, losses: 0, totalGraded: 0, decided: 0 }),
+  });
+  assert.equal(askedSlate, '2026-12-19');
+  assert.equal(askedPicks, '2026-12-19');
+  assert.equal(stateOf(ok, 'todays-free-picks'), 'picks');
+  assertDailyHead(ok, 'Dec 19, 2026');
+});
+
+test('resolvePage recognises the daily page by query and by path', () => {
+  assert.equal(resolvePage({ query: { page: 'nba-player-props-today' } }), 'nba-player-props-today');
+  assert.equal(resolvePage({ url: '/nba-player-props/today' }), 'nba-player-props-today');
+  assert.equal(resolvePage({ url: '/nba-player-props/today/?x=1' }), 'nba-player-props-today');
+  assert.equal(resolvePage({ url: '/nba-player-props/' }), 'nba-player-props');
+});
+
+test('ESPN slate reader: normalizes the scoreboard, never throws, honours the short timeout', async () => {
+  const sb = { events: [{
+    id: '401910145', date: '2026-12-19T23:00Z',
+    competitions: [{ status: { type: { state: 'pre', name: 'STATUS_SCHEDULED' } },
+      competitors: [
+        { homeAway: 'home', team: { abbreviation: 'CHA', displayName: 'Charlotte Hornets' }, score: '0' },
+        { homeAway: 'away', team: { abbreviation: 'POR', displayName: 'Portland Trail Blazers' }, score: '0' },
+      ],
+      venue: { fullName: 'Spectrum Center', address: { city: 'Charlotte', state: 'NC' } } }],
+  }] };
+  let calledUrl = null;
+  const ok = await fetchNbaSlateForDate({ date: '2026-12-19', fetchImpl: async (u) => { calledUrl = u; return { ok: true, json: async () => sb }; } });
+  assert.match(calledUrl, /scoreboard\?dates=20261219$/);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.games.length, 1);
+  assert.equal(ok.games[0].home.name, 'Charlotte Hornets');
+  assert.equal(ok.games[0].away.abbr, 'POR');
+
+  const off = await fetchNbaSlateForDate({ date: '2026-12-19', fetchImpl: async () => ({ ok: true, json: async () => ({ events: [] }) }) });
+  assert.deepEqual(off, { ok: true, games: [] });
+  const bad = await fetchNbaSlateForDate({ date: '2026-12-19', fetchImpl: async () => ({ ok: false, status: 503 }) });
+  assert.deepEqual(bad, { ok: false, games: [] });
+  const thrown = await fetchNbaSlateForDate({ date: '2026-12-19', fetchImpl: async () => { throw new Error('network'); } });
+  assert.deepEqual(thrown, { ok: false, games: [] });
+  const slow = await fetchNbaSlateForDate({ date: '2026-12-19', timeoutMs: 30, fetchImpl: (u, { signal }) => new Promise((_, rej) => signal.addEventListener('abort', () => rej(new Error('aborted')))) });
+  assert.deepEqual(slow, { ok: false, games: [] });
+  assert.ok(SLATE_TIMEOUT_MS <= 4000);
+});
+
+test('Phase 3 internal links: /nba-player-props, /results and both index footers link to the daily page', () => {
+  assert.ok(renderNbaPlayerPropsPage({ today: '2026-12-19' }).includes('href="/nba-player-props/today"'));
+  assert.ok(renderResultsPage({}).includes('href="/nba-player-props/today"'));
+  for (const f of ['public/index.html', 'index.html']) assert.ok(read(f).includes('href="/nba-player-props/today"'), f);
   assert.ok(fs.readFileSync(path.join(REPO_ROOT, 'public/index.html')).equals(fs.readFileSync(path.join(REPO_ROOT, 'index.html'))));
 });

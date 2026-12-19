@@ -441,6 +441,20 @@ export async function readRecentGradedFreeSamples({ sport = 'nba', limit = 40, e
   return readRows(`${cfg.base}/rest/v1/${TABLE}?select=${SEO_SELECT}&sport=eq.${s}&result=not.is.null&order=date.desc,rank.asc&limit=${n}`, { env, fetchImpl });
 }
 
+const SEO_DETAIL_SELECT = SEO_SELECT + ',game_id,projection';
+
+/**
+ * Same as readFreeSamplesForDate, plus the saved game id (ESPN event id, used to
+ * show the matchup) and the saved projection, for the daily slate SEO page.
+ */
+export async function readFreeSampleDetailsForDate({ date, sport = 'nba', env = process.env, fetchImpl = fetch } = {}) {
+  if (!date) return { ok: false, rows: [] };
+  const s = encodeURIComponent(String(sport || 'nba').trim().toLowerCase());
+  const cfg = getConfig(env);
+  if (!cfg.ok) return { ok: false, rows: [] };
+  return readRows(`${cfg.base}/rest/v1/${TABLE}?select=${SEO_DETAIL_SELECT}&sport=eq.${s}&date=eq.${encodeURIComponent(date)}&order=rank.asc&limit=10`, { env, fetchImpl });
+}
+
 /**
  * The Free preview picks snapshotted for one date (graded or not).
  */

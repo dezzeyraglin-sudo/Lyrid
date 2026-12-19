@@ -1,8 +1,9 @@
 // api/seo-page.js
 //
-// Server-rendered SEO landing pages (Phase 2), reached through vercel.json rewrites:
-//   /nba-player-props, /nba-player-props/  -> /api/seo-page?page=nba-player-props
-//   /results, /results/                    -> /api/seo-page?page=results
+// Server-rendered SEO landing pages (Phase 2 + Phase 3), reached through vercel.json rewrites:
+//   /nba-player-props, /nba-player-props/        -> /api/seo-page?page=nba-player-props
+//   /results, /results/                          -> /api/seo-page?page=results
+//   /nba-player-props/today, /nba-player-props/today/ -> /api/seo-page?page=nba-player-props-today
 //
 // Returns full HTML on first response so Googlebot and visitors see real content
 // and live Free-sample data without JavaScript. Cached at the edge for 5 minutes.
@@ -12,6 +13,7 @@
 import {
   renderNbaPlayerPropsPage,
   renderResultsPage,
+  renderDailySlatePage,
   chicagoDate,
   CACHE_CONTROL,
 } from './_lib/seoPages.js';
@@ -19,15 +21,19 @@ import {
   readFreeSampleRecord,
   readRecentGradedFreeSamples,
   readFreeSamplesForDate,
+  readFreeSampleDetailsForDate,
 } from './_lib/freeSampleLog.js';
+import { fetchNbaSlateForDate } from './_lib/nbaSlateSeo.js';
 
-export const SEO_PAGES = ['nba-player-props', 'results'];
+export const SEO_PAGES = ['nba-player-props', 'results', 'nba-player-props-today'];
+export const DATA_TIMEOUT_MS = 4000;
 
 export function resolvePage(req) {
   const q = (req && req.query) || {};
   let page = Array.isArray(q.page) ? q.page[0] : q.page;
   if (!page && req && req.url) {
     const path = String(req.url).split('?')[0].replace(/\/+$/, '');
+    if (/\/nba-player-props\/today$/.test(path)) return 'nba-player-props-today';
     page = path.split('/').pop();
   }
   page = String(page || '').toLowerCase();
@@ -42,11 +48,39 @@ async function safe(promise, fallback) {
   }
 }
 
+// Resolve with fallback if the promise rejects or takes longer than ms.
+export function withTimeout(promise, ms, fallback) {
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), ms); });
+  return Promise.race([safe(Promise.resolve(promise), fallback), timeout]).finally(() => clearTimeout(timer));
+}
+
 export async function renderSeoPage(page, deps = {}) {
   const readRecord = deps.readFreeSampleRecord || readFreeSampleRecord;
   const readRecent = deps.readRecentGradedFreeSamples || readRecentGradedFreeSamples;
   const readForDate = deps.readFreeSamplesForDate || readFreeSamplesForDate;
   const now = deps.now || new Date();
+
+  if (page === 'nba-player-props-today') {
+    const readDetails = deps.readFreeSampleDetailsForDate || readFreeSampleDetailsForDate;
+    const readSlate = deps.fetchNbaSlateForDate || fetchNbaSlateForDate;
+    const ms = deps.timeoutMs || DATA_TIMEOUT_MS;
+    const today = chicagoDate(now);
+    const [slate, picks, record] = await Promise.all([
+      withTimeout(Promise.resolve().then(() => readSlate({ date: today })), ms, { ok: false, games: [] }),
+      withTimeout(Promise.resolve().then(() => readDetails({ date: today, sport: 'nba' })), ms, { ok: false, rows: [] }),
+      withTimeout(Promise.resolve().then(() => readRecord({ sport: 'nba' })), ms, null),
+    ]);
+    return renderDailySlatePage({
+      today,
+      now,
+      games: slate && Array.isArray(slate.games) ? slate.games : [],
+      slateOk: Boolean(slate && slate.ok),
+      todayRows: picks && Array.isArray(picks.rows) ? picks.rows : [],
+      todayOk: Boolean(picks && picks.ok),
+      record,
+    });
+  }
 
   if (page === 'nba-player-props') {
     const today = chicagoDate(now);
@@ -87,7 +121,9 @@ export default async function handler(req, res) {
     console.error('[seo-page] render failed', (e && e.message) || e);
     html = page === 'results'
       ? renderResultsPage({})
-      : renderNbaPlayerPropsPage({ todayOk: false });
+      : page === 'nba-player-props-today'
+        ? renderDailySlatePage({ slateOk: false, todayOk: false })
+        : renderNbaPlayerPropsPage({ todayOk: false });
   }
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');

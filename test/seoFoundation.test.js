@@ -127,14 +127,14 @@ test('public/robots.txt allows /, disallows /api/, and points to the sitemap', (
   assert.match(r, /^Sitemap:\s*https:\/\/lyrid\.app\/sitemap\.xml\s*$/m);
 });
 
-test('public/sitemap.xml is well-formed and lists the homepage, /nba-player-props and /results', () => {
+test('public/sitemap.xml is well-formed and lists the homepage, /nba-player-props, /nba-player-props/today and /results', () => {
   const x = read('public/sitemap.xml');
   assert.match(x, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
   assert.match(x, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
   assert.match(x, /<\/urlset>\s*$/);
   assert.equal((x.match(/<url>/g) || []).length, (x.match(/<\/url>/g) || []).length);
   const locs = [...x.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
-  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/results']);
+  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/nba-player-props/today', 'https://lyrid.app/results']);
   assert.match(x, /<changefreq>daily<\/changefreq>/);
   assert.match(x, /<priority>1\.0<\/priority>/);
   const stack = [];
