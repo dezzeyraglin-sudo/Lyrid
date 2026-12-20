@@ -15,6 +15,7 @@
 
 import { fetchPlayerGameLog, buildShotProfile } from './espnClient.js';
 import { nameKey } from './espnRoster.js';
+import { sameNbaTeam, getByNbaTeam } from './teamAbbr.js';
 
 function last(rows, n, key) {
   const v = rows.filter(r => r.min != null).slice(0, n).map(r => r[key]).filter(x => x != null);
@@ -70,7 +71,7 @@ export async function mergePlayer(ppLine, { rosterIndex, bbrefAdv, bbrefTeams, i
   const adv = bbrefAdv?.get?.(key) || null;
   dc.hasBbrefRates = !!adv;
   const historicalTeam = adv?.team ?? null;
-  const teamChange = !!(historicalTeam && currentTeam && historicalTeam !== currentTeam);
+  const teamChange = !!(historicalTeam && currentTeam && !sameNbaTeam(historicalTeam, currentTeam));
   dc.teamChangeFlagged = teamChange;
 
   // ESPN gamelog -> shot profile. VOLUME recency-weighted toward L5 (v4 possession-core fix),
@@ -82,7 +83,7 @@ export async function mergePlayer(ppLine, { rosterIndex, bbrefAdv, bbrefTeams, i
   dc.hasShotProfile = !!shotProfile && !shotProfile.insufficient;
 
   // matchup context = the CURRENT opponent (from bbref team-allowed table)
-  const opp = opponentAbbr ? bbrefTeams?.[opponentAbbr] || null : null;
+  const opp = opponentAbbr ? getByNbaTeam(bbrefTeams, opponentAbbr) : null;
   dc.hasOpponentCtx = !!opp;
 
   // ---------- Injury handling (normalized) ----------

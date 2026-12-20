@@ -6,6 +6,7 @@
 // Built ONLY from data analyze already has in memory (the ESPN game log, the
 // schedule, the injury index and the minutes projection) — no new network calls.
 
+import { sameNbaTeam } from './teamAbbr.js';
 const DAY = 86400000;
 const r1 = (x) => (x == null || !Number.isFinite(x) ? null : +x.toFixed(1));
 // ESPN game dates are UTC; an 8 PM ET tip is the next UTC day. Show the US date.
@@ -89,7 +90,7 @@ export function buildPlayerCardInfo(m, gameLog, game, mm, opts = {}) {
   const inj = opts.injury || null;
   const status = m?.injuryStatus || (inj && inj.available === false ? 'Out' : null) || null;
 
-  const vsOpp = game?.opponent ? seasonRows.filter((g) => g.opponent === game.opponent) : [];
+  const vsOpp = game?.opponent ? seasonRows.filter((g) => sameNbaTeam(g.opponent, game.opponent)) : [];
 
   const info = {
     position: m?.pos || null,
