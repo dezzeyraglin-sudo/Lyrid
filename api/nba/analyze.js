@@ -26,6 +26,7 @@ import { buildCalibration, gradeTier } from '../_lib/nba/calibration.js';
 import { tagRegime } from '../_lib/nba/regime.js';
 import { withVerdicts, buildVerdictBoard } from '../_lib/nba/propVerdict.js';
 import { buildPlayerCardInfo, hitRatesForLine } from '../_lib/nba/playerCardInfo.js';
+import { normalizeNbaTeam, sameNbaTeam, getByNbaTeam } from '../_lib/nba/teamAbbr.js';
 
 function todayISO() { return new Date().toISOString().slice(0, 10); }
 function yyyymmdd(iso) { return iso.replace(/-/g, ''); }
@@ -35,8 +36,8 @@ function gamesByTeam(schedule) {
   const idx = {};
   for (const g of schedule || []) {
     const homeSpread = g.favAbbr === g.home.abbr ? g.spread : (g.favAbbr === g.away.abbr ? -g.spread : null);
-    idx[g.home.abbr] = { opponent: g.away.abbr, gameId: g.eventId, date: g.date, isHome: true, spread: homeSpread, total: g.total ?? null };
-    idx[g.away.abbr] = { opponent: g.home.abbr, gameId: g.eventId, date: g.date, isHome: false, spread: homeSpread == null ? null : -homeSpread, total: g.total ?? null };
+    idx[normalizeNbaTeam(g.home.abbr)] = { opponent: g.away.abbr, gameId: g.eventId, date: g.date, isHome: true, spread: homeSpread, total: g.total ?? null };
+    idx[normalizeNbaTeam(g.away.abbr)] = { opponent: g.home.abbr, gameId: g.eventId, date: g.date, isHome: false, spread: homeSpread == null ? null : -homeSpread, total: g.total ?? null };
   }
   return idx;
 }
@@ -47,7 +48,7 @@ function teammatesOutFor(teamAbbr, rosterIndex, injuryIdx) {
   let n = 0;
   for (const id of Object.keys(rosterIndex.byId)) {
     const p = rosterIndex.byId[id];
-    if (p.team !== teamAbbr) continue;
+    if (!sameNbaTeam(p.team, teamAbbr)) continue;
     const inj = injuryIdx?.[id];
     if (inj && inj.available === false) n++;
   }
@@ -60,7 +61,7 @@ function teammatesOutNames(teamAbbr, rosterIndex, injuryIdx, selfId) {
   const out = [];
   for (const id of Object.keys(rosterIndex.byId)) {
     const p = rosterIndex.byId[id];
-    if (p.team !== teamAbbr || String(id) === String(selfId)) continue;
+    if (!sameNbaTeam(p.team, teamAbbr) || String(id) === String(selfId)) continue;
     const inj = injuryIdx?.[id];
     if (inj && inj.available === false) out.push({ name: p.name || inj.name || null, status: inj.status || 'Out' });
   }
@@ -226,10 +227,10 @@ export function buildPlayerCards(rows) {
   return cards;
 }
 
-// PrizePicks uses a few team abbreviations ESPN doesn't (schedule/roster use ESPN's).
-// Normalize PP -> ESPN so the schedule lookup and fallback matching line up.
-const PP_TO_ESPN = { GSW: 'GS', NOP: 'NO', NYK: 'NY', SAS: 'SA', UTA: 'UTAH', WAS: 'WSH', PHO: 'PHX', BRK: 'BKN', CHO: 'CHA' };
-function ppTeamToEspn(t) { return t ? (PP_TO_ESPN[t] || t) : null; }
+// PrizePicks, the roster index (standard codes: GSW/NOP/NYK/SAS/UTA/WAS) and the ESPN
+// schedule (GS/NO/NY/SA/UTAH/WSH) disagree on a few team codes. Canonicalize every
+// abbreviation before comparing so players on those teams aren't dropped.
+function ppTeamToEspn(t) { return normalizeNbaTeam(t); }
 function lastKey(nk) { const p = String(nk || '').trim().split(' '); return p[p.length - 1]; }
 
 // Resolve a PP line to a roster entry: exact nameKey first, then a last-name (+team)
@@ -244,7 +245,7 @@ function resolveRoster(pl, rosterIndex) {
       const cands = Object.values(rosterIndex.byId).filter((x) => lastKey(x.nameKey) === last);
       if (cands.length === 1) return cands[0];
       const t = ppTeamToEspn(pl.team);
-      const tm = cands.filter((x) => t && x.team === t);
+      const tm = cands.filter((x) => t && sameNbaTeam(x.team, t));
       if (tm.length === 1) return tm[0];
     }
   }
@@ -280,7 +281,7 @@ export async function analyzeSlate(io) {
   for (const pl of players) {
     const roster = resolveRoster(pl, rosterIndex);
     const teamEspn = roster?.team || ppTeamToEspn(pl.team) || null;
-    const game = teamEspn ? byTeam[teamEspn] : null;
+    const game = teamEspn ? byTeam[normalizeNbaTeam(teamEspn)] || null : null;
     if (!game) {
       unresolved.push({ player: pl.player, team: pl.team, reason: roster ? 'team not on slate' : 'no roster match' });
       continue;
@@ -342,7 +343,7 @@ export async function analyzeSlate(io) {
     );
     // --- shot-zone read vs opponent defense (shadow) -> verdict + card ---
     if (shotZoneIndex) {
-      const allowed = shotZoneIndex.teamAllowed?.[game.opponent] || null;
+      const allowed = getByNbaTeam(shotZoneIndex.teamAllowed, game.opponent);
       m.shotZone = { profile: szProfile, openZone: (szProfile && allowed) ? openZoneRead(szProfile, allowed) : null };
     }
 

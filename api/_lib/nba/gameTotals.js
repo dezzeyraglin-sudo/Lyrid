@@ -4,6 +4,8 @@
 // DELIBERATELY does NOT suppress the total for a projected blowout — the WNBA finding was
 // margin↔total ≈ 0. A blowout redistributes player minutes; it does not lower the total.
 
+import { sameNbaTeam, getByNbaTeam } from './teamAbbr.js';
+
 function clampMult(x, cap) { return Math.max(1 - cap, Math.min(1 + cap, x)); }
 function normCdf(z) { return 0.5 * (1 + erf(z / Math.SQRT2)); }
 function erf(x) { const t = 1 / (1 + 0.3275911 * Math.abs(x)); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; }
@@ -15,7 +17,7 @@ function injuryFactor(teamAbbr, ctx, cfg) {
   let usgLost = 0;
   for (const id of Object.keys(idx)) {
     const r = byId[id];
-    if (!r || r.team !== teamAbbr) continue;
+    if (!r || !sameNbaTeam(r.team, teamAbbr)) continue;
     const raw = idx[id]?.status || idx[id] || '';
     const status = String(raw).toLowerCase();
     const sev = c.injurySeverity[status] ?? (status.includes('out') ? 1 : status.includes('doubt') ? 0.5 : (status.includes('question') || status.includes('gtd')) ? 0.2 : 0);
@@ -38,7 +40,7 @@ function ftNudge(drawFtr, allowFtr, c) {
 
 export function projectGameTotal(game, ctx, cfg) {
   const c = cfg.totals, T = ctx.bbrefTeams || {};
-  const home = game.home, away = game.away, A = T[home], B = T[away];
+  const home = game.home, away = game.away, A = getByNbaTeam(T, home), B = getByNbaTeam(T, away);
   if (!A || !B || A.pace == null || B.pace == null || A.offRtg == null || B.offRtg == null || A.defRtg == null || B.defRtg == null) {
     return { ok: false, home, away, line: game.total ?? null, reason: 'missing team context' };
   }
