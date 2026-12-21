@@ -92,6 +92,15 @@ export function assignVerdict(r) {
     return { verdict: 'AVOID', verdictSide: side, verdictReason: 'Listed doubtful' };
   }
 
+  // Accuracy guards (accuracyGuards.js): never a TAKE when a guard fired.
+  if (r.guardVerdict && r.guardVerdict !== 'TAKE') {
+    if (r.guardVerdict === 'AVOID') {
+      return { verdict: 'AVOID', verdictSide: side, verdictReason: r.guardReason || 'Situation too risky' };
+    }
+    const bits = [r.guardReason, gapPhrase(side, proj, line)].filter(Boolean);
+    return { verdict: 'LEAN', verdictSide: side, verdictReason: bits.slice(0, 2).join(' · ') };
+  }
+
   if (r.isBet) {
     const bits = [gapPhrase(side, proj, line), contextPhrase(r, side)].filter(Boolean);
     return { verdict: 'TAKE', verdictSide: side, verdictReason: bits.slice(0, 2).join(' · ') || 'Best bet on the board' };
@@ -135,6 +144,8 @@ export function buildVerdictBoard(rows) {
     player: r.player, playerId: r.playerId, team: r.team, opponent: r.opponent, gameId: r.gameId || null,
     date: r.date, market: r.market, marketLabel: MKT[r.market] || String(r.market || '').toUpperCase(),
     line: r.line, projection: r.projection, side: r.side, edge: r.edge, tier: r.tier,
+    teammatesOut: r.teammatesOut || [], teammateOutRisk: !!r.teammateOutRisk,
+    extremeEdgeWarning: !!r.extremeEdgeWarning,
     verdict: r.verdict, verdictSide: r.verdictSide, verdictReason: r.verdictReason,
   }));
   const by = (v) => items.filter((x) => x.verdict === v);

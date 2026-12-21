@@ -57,6 +57,18 @@ export function isMissingVerdictColumn(status, body) {
   return (status === 400 || status === 404) && missing && /verdict/i.test(s);
 }
 
+// True when a PostgREST/Postgres error says a CLV column (latest_line /
+// line_updated_at) is missing (supabase/migrations/20261221_nba_prop_log_clv.sql
+// not applied yet).
+export function isMissingClvColumn(status, body) {
+  const s = String(body || '');
+  let code = null;
+  try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
+  const missing = code === '42703' || code === 'PGRST204'
+    || /42703|PGRST204|does not exist|schema cache/i.test(s);
+  return (status === 400 || status === 404) && missing && /latest_line|line_updated_at/i.test(s);
+}
+
 const h = () => ({ apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' });
 export function logConfigured() { return !!(BASE && KEY); }
 
@@ -72,16 +84,66 @@ async function postRows(rows) {
 // Writes `verdict` when the column exists. If the migration hasn't been applied
 // yet, PostgREST rejects the batch for the unknown column; retry once without
 // `verdict` so live logging keeps working, and warn so the migration gets run.
+// First capture keeps the OPENING line in `line` (ignore-duplicates never overwrites it).
+// When the CLV columns exist, re-analyses also record the latest seen line in
+// `latest_line` (+ line_updated_at) so opening vs latest / closing line value can be
+// measured. If the columns don't exist yet, this falls back to the insert-only behavior.
+async function updateLatestLines(picks) {
+  const ids = picks.map((p) => p.pickId).filter(Boolean);
+  if (!ids.length) return { ok: true, updated: 0 };
+  const inList = ids.map((x) => '"' + String(x).replace(/"/g, '') + '"').join(',');
+  const res = await fetch(`${BASE}/rest/v1/${TABLE}?select=pick_id,line,latest_line&pick_id=in.(${encodeURIComponent(inList)})`, { headers: h() });
+  if (!res.ok) return { ok: false, status: res.status, body: await res.text().catch(() => '') };
+  const existing = (await res.json().catch(() => [])) || [];
+  const byId = {};
+  for (const e of existing) byId[e.pick_id] = e;
+  let updated = 0;
+  const now = new Date().toISOString();
+  for (const p of picks) {
+    const e = byId[p.pickId];
+    if (!e || p.line == null) continue;
+    const cur = e.latest_line != null ? Number(e.latest_line) : (e.line != null ? Number(e.line) : null);
+    if (cur != null && Math.abs(cur - Number(p.line)) < 1e-9) continue;
+    const pr = await fetch(`${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(p.pickId)}`, {
+      method: 'PATCH', headers: { ...h(), Prefer: 'return=minimal' },
+      body: JSON.stringify({ latest_line: Number(p.line), line_updated_at: now }),
+    });
+    if (!pr.ok) return { ok: false, status: pr.status, body: await pr.text().catch(() => '') };
+    updated++;
+  }
+  return { ok: true, updated };
+}
+
 export async function logPicks(picks) {
   if (!logConfigured() || !picks || !picks.length) return 0;
-  const rows = picks.map((p) => toLogRow(p));
+  const nowIso = new Date().toISOString();
+  const withClv = (rows) => rows.map((row, i) => ({ ...row, latest_line: picks[i].line != null ? picks[i].line : null, line_updated_at: nowIso }));
+  let rows = withClv(picks.map((p) => toLogRow(p)));
   let r = await postRows(rows);
+  let clvMissing = false;
+  if (!r.ok && isMissingClvColumn(r.status, r.body)) {
+    clvMissing = true;
+    rows = picks.map((p) => toLogRow(p));
+    r = await postRows(rows);
+  }
   if (!r.ok && rows.some((x) => 'verdict' in x) && isMissingVerdictColumn(r.status, r.body)) {
     console.warn('[nba prop-log] verdict column missing on nba_prop_log; writing without verdict. '
       + 'Apply supabase/migrations/20261219_nba_prop_log_verdict.sql to start saving TAKE / LEAN / AVOID.');
-    r = await postRows(picks.map((p) => toLogRow(p, { withVerdict: false })));
+    rows = picks.map((p) => toLogRow(p, { withVerdict: false }));
+    if (!clvMissing) rows = withClv(rows);
+    r = await postRows(rows);
+    if (!r.ok && !clvMissing && isMissingClvColumn(r.status, r.body)) {
+      clvMissing = true;
+      r = await postRows(picks.map((p) => toLogRow(p, { withVerdict: false })));
+    }
   }
   if (!r.ok) throw new Error(`prop-log write ${r.status}: ${r.body}`);
+  if (!clvMissing) {
+    try {
+      const u = await updateLatestLines(picks);
+      if (!u.ok && !isMissingClvColumn(u.status, u.body)) console.warn('[nba prop-log] latest_line update failed:', u.status, u.body);
+    } catch (e) { console.warn('[nba prop-log] latest_line update error:', (e && e.message) || e); }
+  }
   return rows.length;
 }
 

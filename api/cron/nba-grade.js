@@ -8,6 +8,7 @@
 import { fetchSchedule, fetchGameSummary } from '../_lib/nba/espnClient.js';
 import { readUngraded, gradeOne, actualForMarket, gradeSide, logConfigured } from '../_lib/nba/propLog.js';
 import { normNbaName } from '../nba/results.js';
+import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { readUngradedFreeSamples, gradeFreeSamplesForDate } from '../_lib/freeSampleLog.js';
 
 const yyyymmdd = (iso) => iso.replace(/-/g, '');
@@ -22,10 +23,10 @@ export default async function handler(req, res) {
     // Previously only the last NBA_GRADE_BACKFILL_DAYS (default 3) days were checked, so any
     // pick that missed that window stayed ungraded forever. Now every past ungraded date is
     // checked; NBA_GRADE_BACKFILL_DAYS still caps it when set.
-    const today = new Date().toISOString().slice(0, 10);
+    const today = chicagoDateISO(); // America/Chicago slate date
     const ungraded = (await readUngraded()).filter((p) => p.date && p.date < today);
     const backfill = Number(process.env.NBA_GRADE_BACKFILL_DAYS || 0);
-    const cutoff = backfill > 0 ? new Date(Date.now() - backfill * 86400000).toISOString().slice(0, 10) : null;
+    const cutoff = backfill > 0 ? chicagoDateISO(new Date(Date.now() - backfill * 86400000)) : null;
     const byDate = {};
     for (const p of ungraded) {
       if (cutoff && p.date < cutoff) continue;
