@@ -217,6 +217,7 @@ function layout({ path, title, description, ogTitle, ogDescription, current, bre
     '    <p class="seo-legal" style="margin:0">' + RESPONSIBLE + ' Lyrid provides analytics for informational purposes only.</p>\n' +
     '  </div>\n' +
     '</footer>\n' +
+    '<script src="/lyrid-analytics.js" defer></script>\n' +
     '</body>\n</html>\n';
 }
 

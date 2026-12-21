@@ -1,7 +1,7 @@
 {
   "name": "Lyrid",
   "short_name": "Lyrid",
-  "description": "A clear signal. Research-grade MLB analytics — projections, calibrated probabilities, and self-auditing accuracy tracking.",
+  "description": "A clear signal. Player prop analytics for NBA, NFL, WNBA, MLB, Tennis and CS2 — projections, daily Free picks, and self-auditing graded results.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -39,7 +39,7 @@
     {
       "name": "Today's slate",
       "short_name": "Today",
-      "description": "View today's MLB games",
+      "description": "View today's games and prop boards",
       "url": "/?shortcut=today",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     },

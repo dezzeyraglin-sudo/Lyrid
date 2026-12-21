@@ -78,3 +78,12 @@ export const PLAN_COPY = {
 };
 
 export const RESPONSIBLE_LINE = '21+ | Bet responsibly.';
+
+// Google Analytics 4 (optional). Set GA4_MEASUREMENT_ID (G-XXXXXXXXXX) in the
+// Vercel env vars to turn on tracking; /api/access hands the public ID to
+// public/lyrid-analytics.js. Unset or malformed -> null, and tracking stays off.
+const GA4_ID_RE = /^G-[A-Z0-9]+$/;
+export function analyticsConfig(env = process.env) {
+  const raw = String(env.GA4_MEASUREMENT_ID || env.NEXT_PUBLIC_GA_MEASUREMENT_ID || '').trim().toUpperCase();
+  return { gaMeasurementId: GA4_ID_RE.test(raw) ? raw : null };
+}
