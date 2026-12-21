@@ -6,6 +6,7 @@
 
 import { tryAuth } from './_lib/auth.js';
 import { accessFor } from './_lib/paywall.js';
+import { analyticsConfig } from './_lib/access-config.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -13,5 +14,5 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
   const user = await tryAuth(req, res);
   if (res.headersSent) return;
-  return res.status(200).json(accessFor(user));
+  return res.status(200).json({ ...accessFor(user), analytics: analyticsConfig() });
 }
