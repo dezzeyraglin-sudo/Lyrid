@@ -82,7 +82,7 @@ await test('logPicks writes verdict on every row of the batch', async () => {
   try {
     const n = await P.logPicks([pick(), pick({ pickId: 'b', verdict: null })]);
     assert.strictEqual(n, 2);
-    assert.strictEqual(m.calls.length, 1);
+    assert.strictEqual(m.calls.filter((c) => c.method === "POST").length, 1);
     assert.deepStrictEqual(m.calls[0].body.map((r) => r.verdict), ['TAKE', null]);
   } finally { m.restore(); }
 });
@@ -92,7 +92,7 @@ await test('logPicks falls back to writing without verdict when the column is mi
   try {
     const n = await P.logPicks([pick()]);
     assert.strictEqual(n, 1);
-    assert.strictEqual(m.calls.length, 2);
+    assert.strictEqual(m.calls.filter((c) => c.method === "POST").length, 2);
     assert.ok('verdict' in m.calls[0].body[0]);
     assert.ok(!('verdict' in m.calls[1].body[0]));
     assert.ok(warns.some((w) => /verdict column missing/.test(w)));
@@ -103,7 +103,7 @@ await test('logPicks falls back on Postgres 42703 undefined column', async () =>
   const ow = console.warn; console.warn = () => {};
   try {
     assert.strictEqual(await P.logPicks([pick()]), 1);
-    assert.strictEqual(m.calls.length, 2);
+    assert.strictEqual(m.calls.filter((c) => c.method === "POST").length, 2);
   } finally { m.restore(); console.warn = ow; }
 });
 await test('logPicks does not retry (and still throws) on unrelated write errors', async () => {

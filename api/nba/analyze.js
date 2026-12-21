@@ -27,8 +27,11 @@ import { tagRegime } from '../_lib/nba/regime.js';
 import { withVerdicts, buildVerdictBoard } from '../_lib/nba/propVerdict.js';
 import { buildPlayerCardInfo, hitRatesForLine } from '../_lib/nba/playerCardInfo.js';
 import { normalizeNbaTeam, sameNbaTeam, getByNbaTeam } from '../_lib/nba/teamAbbr.js';
+import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
+import { applyAccuracyGuards, dedupeBestPerPlayer } from '../_lib/nba/accuracyGuards.js';
 
-function todayISO() { return new Date().toISOString().slice(0, 10); }
+// America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
+export function todayISO(now = new Date()) { return chicagoDateISO(now); }
 function yyyymmdd(iso) { return iso.replace(/-/g, ''); }
 
 // index the schedule by team abbr -> { opponent, spread, gameId, date, isHome }
@@ -63,7 +66,7 @@ function teammatesOutNames(teamAbbr, rosterIndex, injuryIdx, selfId) {
     const p = rosterIndex.byId[id];
     if (!sameNbaTeam(p.team, teamAbbr) || String(id) === String(selfId)) continue;
     const inj = injuryIdx?.[id];
-    if (inj && inj.available === false) out.push({ name: p.name || inj.name || null, status: inj.status || 'Out' });
+    if (inj && inj.available === false) out.push({ name: p.name || inj.name || null, status: inj.status || 'Out', pos: p.pos || null });
   }
   return out.filter((x) => x.name);
 }
@@ -173,6 +176,8 @@ export function buildPlayerCards(rows) {
       gameId: r.gameId, date: r.date, archetype: r.archetype || null, recentForm: r.recentForm || null,
       matchup: r.matchup || null, oppAdj: r.oppAdj || null, regime: r.regime || null,
       cardInfo: r.cardInfo || null,
+      teammatesOut: r.teammatesOut || (r.cardInfo && r.cardInfo.teammatesOut) || [],
+      pos: r.pos || null,
       props: [],
     };
 
@@ -205,6 +210,12 @@ export function buildPlayerCards(rows) {
       verdict: r.verdict || null,
       verdictSide: r.verdictSide || null,
       verdictReason: r.verdictReason || null,
+      // accuracy guards (teammate-out UNDER risk, 30%+ market gap, OVER bar)
+      teammatesOut: r.teammatesOut || [],
+      teammateOutRisk: !!r.teammateOutRisk,
+      teammateOutReason: r.teammateOutReason || null,
+      extremeEdgeWarning: !!r.extremeEdgeWarning,
+      overGuard: !!r.overGuard,
       // UI decision labels (FAVORABLE only when lean is over + filters clear)
       decisionTag: labels.decisionTag,
       decisionSub: labels.decisionSub,
@@ -222,6 +233,8 @@ export function buildPlayerCards(rows) {
     c.props.sort((a, b) => (b.edge || 0) - (a.edge || 0));
     c.topEdge = c.props.length ? (c.props[0].edge || 0) : 0;
     c.bets = c.props.filter((p) => p.isBet).length;
+    c.teammateOutRisk = c.props.some((p) => p.teammateOutRisk);
+    c.teammateOutReason = (c.props.find((p) => p.teammateOutRisk) || {}).teammateOutReason || null;
   }
   cards.sort((a, b) => b.topEdge - a.topEdge);
   return cards;
@@ -376,7 +389,10 @@ export async function analyzeSlate(io) {
   // attach archetype + shot-zone read onto the output rows by player id (so the card
   // has them even though toCandidates doesn't know about them)
   const metaById = {};
-  for (const m of merged) if (m.id) metaById[String(m.id)] = { archetype: m.archetype, shotZone: m.shotZone || null, recentForm: m.recentForm || null, oppAdj: m.oppAdj || null, matchup: m.matchup || null, regime: m.regime || null, cardInfo: m.cardInfo || null };
+  for (const m of merged) if (m.id) {
+    const tm = teammatesOutNames(m.currentTeam, rosterIndex, injuryIdx, m.id);
+    metaById[String(m.id)] = { teammatesOut: tm, pos: m.pos || null, archetype: m.archetype, shotZone: m.shotZone || null, recentForm: m.recentForm || null, oppAdj: m.oppAdj || null, matchup: m.matchup || null, regime: m.regime || null, cardInfo: m.cardInfo || null };
+  }
   const attach = (arr) => (arr || []).map((c) => {
     const meta = c.playerId != null ? metaById[String(c.playerId)] : null;
     const regime = meta ? meta.regime : (c.regime || null);
@@ -386,7 +402,7 @@ export async function analyzeSlate(io) {
     // Always run gradeTier so research props get baseRate/lift context.
     const cg = gradeTier({ market: c.market, side: c.side, regime }, calibration, CONFIGS.NBA);
     const displayTier = engineIsBet ? cg.tier : (cg.demoted ? 'PASS' : (c.tier || 'PASS'));
-    const base = meta ? { ...c, archetype: meta.archetype, shotZone: meta.shotZone, recentForm: meta.recentForm, oppAdj: meta.oppAdj, matchup: meta.matchup, cardInfo: meta.cardInfo } : { ...c };
+    const base = meta ? { ...c, teammatesOut: meta.teammatesOut, pos: meta.pos, archetype: meta.archetype, shotZone: meta.shotZone, recentForm: meta.recentForm, oppAdj: meta.oppAdj, matchup: meta.matchup, cardInfo: meta.cardInfo } : { ...c };
     return {
       ...base,
       regime,
@@ -469,9 +485,14 @@ export async function analyzeSlate(io) {
     }
   }
 
-  const candOut = withVerdicts(attach(candidates));
-  const slateOut = withVerdicts(attach(slatePlayers));
+  const guard = (arr) => (arr || []).map((c) => applyAccuracyGuards(c, { teammatesOut: c.teammatesOut || [], pos: c.pos }));
+  const candOut = withVerdicts(guard(attach(candidates)));
+  const slateOut = withVerdicts(guard(attach(slatePlayers)));
   const verdictBoard = buildVerdictBoard(slateOut);
+  // One best market per player on the ranked board lists (playerCards keep every market).
+  for (const k of ['take', 'lean']) verdictBoard[k] = dedupeBestPerPlayer(verdictBoard[k]);
+  verdictBoard.counts = { TAKE: verdictBoard.take.length, LEAN: verdictBoard.lean.length, AVOID: verdictBoard.avoid.length };
+  const bestBets = dedupeBestPerPlayer(candOut.filter((c) => c.isBet));
   const playerCards = buildPlayerCards(slateOut);
   // cardInfo lives on playerCards only — drop the per-row copies (~3x duplication)
   for (const r of slateOut) delete r.cardInfo;
@@ -486,6 +507,7 @@ export async function analyzeSlate(io) {
     verdictBoard,
     gameTotals: projectSlateTotals(schedule, { bbrefTeams, injuryIdx, rosterIndex, bbrefAdv }, CONFIGS.NBA),
     ranked,
+    bestBets,
     mergedCount: merged.length,
     diagnostics,
     reason,

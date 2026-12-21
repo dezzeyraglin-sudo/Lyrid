@@ -120,6 +120,17 @@ export function nbaPlaysFromAnalysis(out) {
     return { play, sample };
   }).filter(({ play }) => clean([play]).length > 0);
 
+  // One best market per player: a single player stacking 3-4 correlated combo TAKEs
+  // (e.g. Alvarado / Kolek) must not fill the Top Signals / free teaser.
+  {
+    const seenPlayers = new Set();
+    for (let i = 0; i < pairs.length; i++) {
+      const sm = pairs[i].sample;
+      const k = sm.playerId != null ? 'id:' + sm.playerId : 'nm:' + nk(sm.player);
+      if (seenPlayers.has(k)) { pairs.splice(i, 1); i--; } else seenPlayers.add(k);
+    }
+  }
+
   const plays = pairs.map(x => x.play);
   const freeSamples = pairs.slice(0, FREE_TEASER.picksPerSport || 2).map(x => x.sample);
   return { plays, freeSamples, considered: cands.length, reason: out?.reason || null };

@@ -15,11 +15,13 @@
 // resolveWnba() at the same BDL result lookup the WNBA prop tiers grade against.
 
 import { createClient } from '@supabase/supabase-js';
+import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
+
 
 const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
 export default async function handler(req, res) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = chicagoDateISO(); // America/Chicago slate date
   const q = await sb.from('parlay_log').select('*').eq('status', 'pending').lte('slate_date', today);
   if (q.error) return res.status(500).json({ error: q.error.message });
 

@@ -25824,8 +25824,17 @@ function computeNflPropStats(entries) {
 
 <script>
 // ---- NBA engine wiring (see nba-frontend-patch.md) ----
+// NBA slate date in America/Chicago (UTC toISOString rolls to tomorrow after 6 PM CT).
+function nbaChicagoToday(now) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now || new Date());
+  } catch (_) {
+    const d = now || new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+}
 async function analyzeNba(date) {
-  const d = date || (window.state && state.currentDate) || new Date().toISOString().slice(0,10);
+  const d = date || (window.state && state.currentDate) || nbaChicagoToday();
   const st = document.getElementById('nba-status'); if (st) st.textContent = 'Analyzing\u2026';
   try {
     const res = await fetch('/api/nba/analyze?date=' + encodeURIComponent(d));
@@ -26874,6 +26883,14 @@ function renderNbaBoard(out) {
       // display-only minutes risk (cardInfo.minutesRisk); the engine flag fires on most players
       var mrDisp = (c.cardInfo && c.cardInfo.minutesRisk) ? !!c.cardInfo.minutesRisk.flag : !!sf.minutesRisk;
       if (mrDisp) riskBits.push('min risk');
+      // Teammates OUT warning on UNDERs (minutes/usage spike risk)
+      var tmOut = (p.teammatesOut && p.teammatesOut.length) ? p.teammatesOut : ((c.teammatesOut && c.teammatesOut.length) ? c.teammatesOut : ((c.cardInfo && c.cardInfo.teammatesOut) || []));
+      var tmWarn = '';
+      if (String(p.side || '').toLowerCase() === 'under' && (p.teammateOutRisk || tmOut.length > 0)) {
+        var tmNames = tmOut.map(function (t) { return t && t.name ? t.name : t; }).filter(Boolean);
+        tmWarn = '<span class="nba-ci-chip nba-teammates-out-warn" title="' + String(p.teammateOutReason || ('Teammates out: ' + tmNames.join(', '))).replace(/"/g, '&quot;') + '" style="margin-left:6px;background:rgba(214,162,74,.14);color:#d6a24a;border:0.5px solid rgba(214,162,74,.35)">TEAMMATES OUT' + (tmNames.length ? ' · ' + tmNames.length : '') + '</span>';
+      }
+      if (p.extremeEdgeWarning) tmWarn += '<span class="nba-ci-chip" title="30%+ gap vs market — verify minutes/role" style="margin-left:6px;color:var(--text-secondary)">30%+ GAP</span>';
       if (sf.compoundingUnder) riskBits.push('under stack');
       var riskColor = sc >= 60 ? 'var(--cool,#5bbf7a)' : sc >= 40 ? 'var(--warn,#d6a24a)' : 'var(--danger,#e08080)';
       var checklist = '<div style="margin-top:4px;font:11px var(--font-sans);color:' + riskColor + '">'
@@ -26883,7 +26900,7 @@ function renderNbaBoard(out) {
         + '<div style="font:14px var(--font-sans);color:var(--text-primary)"><span style="font-family:var(--font-mono);font-variant-numeric:tabular-nums">' + arrow + ' ' + p.side + ' ' + p.line + '</span>'
         + ' <span style="color:var(--text-muted);font-size:12px">\u00B7 proj <b style="font-family:var(--font-mono);color:var(--text-primary)">' + (p.projection != null ? p.projection : '\u2014') + '</b> ' + range + '</span></div>'
         + '<div style="font:12px var(--font-mono);color:var(--text-muted)">' + Math.round((p.prob || 0) * 100) + '%</div>'
-        + '<div>' + badge + '</div></div>';
+        + '<div>' + badge + tmWarn + '</div></div>';
       var vReason = (p.verdict && p.verdictReason) ? '<div style="margin-top:3px;font:12px var(--font-sans);color:' + (NBA_VERDICT_COLORS[p.verdict] || {}).text + '">' + String(p.verdictReason).replace(/</g, '&lt;') + '</div>' : '';
       return '<div style="padding:8px 0;border-top:0.5px solid var(--border-hairline)">' + row + gauge(p) + vReason + checklist + (pi === 0 ? nbaPropLogHtml(c, p) : nbaPropHitsHtml(c, p)) + '</div>';
     }).join('');

@@ -4,8 +4,10 @@
 import * as espn from '../_lib/nba/espnClient.js';
 import { fetchNbaProps } from '../_lib/nba/prizepicks.js';
 import { normalizeNbaTeam } from '../_lib/nba/teamAbbr.js';
+import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 
-function todayISO() { return new Date().toISOString().slice(0, 10); }
+// America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
+function todayISO(now = new Date()) { return chicagoDateISO(now); }
 
 export default async function handler(req, res) {
   try {
