@@ -32,7 +32,7 @@ await test('first capture stores opening line and latest_line when CLV columns e
   } finally { m.restore(); }
 });
 await test('a moved line updates latest_line only, never the opening line', async () => {
-  const m = mockFetch((c) => (c.method === 'POST' ? { status: 201 } : c.method === 'PATCH' ? { status: 204, body: '' } : { status: 200, body: [{ pick_id: 'p1', line: 20.5, latest_line: 20.5 }] }));
+  const m = mockFetch((c) => (c.method === 'POST' ? { status: 201 } : c.method === 'PATCH' ? { status: 200, body: '' } : { status: 200, body: [{ pick_id: 'p1', line: 20.5, latest_line: 20.5 }] }));
   try {
     await P.logPicks([pick({ line: 18.5 })]);
     const patch = m.calls.find((c) => c.method === 'PATCH');
@@ -40,6 +40,16 @@ await test('a moved line updates latest_line only, never the opening line', asyn
     assert.strictEqual(patch.body.latest_line, 18.5);
     assert.ok(!('line' in patch.body));
     assert.ok(patch.body.line_updated_at);
+  } finally { m.restore(); }
+});
+await test('re-analysis backfills latest_line when the column is still null and the line has not moved', async () => {
+  const m = mockFetch((c) => (c.method === 'POST' ? { status: 201 } : c.method === 'PATCH' ? { status: 200, body: '' } : { status: 200, body: [{ pick_id: 'p1', line: 20.5, latest_line: null }] }));
+  try {
+    await P.logPicks([pick({ line: 20.5 })]);
+    const patch = m.calls.find((c) => c.method === 'PATCH');
+    assert.ok(patch, 'expected latest_line backfill PATCH');
+    assert.strictEqual(patch.body.latest_line, 20.5);
+    assert.ok(!('line' in patch.body));
   } finally { m.restore(); }
 });
 await test('falls back to insert-only when CLV columns are missing', async () => {

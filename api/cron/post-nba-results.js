@@ -31,7 +31,7 @@
 // -----------------------------------------------------------------------------
 
 import { createClient } from '@supabase/supabase-js';
-import { readRowsForDate, readSettledThrough, logConfigured, tallyByVerdict } from '../_lib/nba/propLog.js';
+import { readRowsForDate, readSettledThrough, logConfigured, tallyByVerdict, isBetLogRow } from '../_lib/nba/propLog.js';
 import {
   chicagoNow, inPostWindow, resultDate, tally, buildTopSignalsEmbed, tallySignals, bannedCopyHits, payloadText, POST_HOUR,
 } from '../_lib/discord/nbaResults.js';
@@ -103,7 +103,8 @@ export default async function handler(req, res) {
     log('read_error', { ...clock, error: dayRead.error });
     return res.status(502).json({ ok: false, error: 'prop_log_read_failed', detail: dayRead.error, ...clock });
   }
-  const day = tally(dayRead.rows);
+  const dayBetRows = (dayRead.rows || []).filter(isBetLogRow);
+  const day = tally(dayBetRows);
 
   if (day.decided === 0) {
     log('skipped_no_graded_picks', { ...clock, rows: day.total, voids: day.voids, pending: day.pending });
@@ -114,8 +115,9 @@ export default async function handler(req, res) {
   let rolling = null;
   const rollRead = await readSettledThrough(date);
   if (rollRead.ok) {
-    rolling = tally(rollRead.rows);
-    const dates = rollRead.rows.map(r => r.date).filter(Boolean).sort();
+    const rollBetRows = (rollRead.rows || []).filter(isBetLogRow);
+    rolling = tally(rollBetRows);
+    const dates = rollBetRows.map(r => r.date).filter(Boolean).sort();
     rolling.firstDate = dates[0] || null;
     // sanity: the rolling record must contain at least the day's decided picks
     if (rolling.decided < day.decided) rolling = null;
