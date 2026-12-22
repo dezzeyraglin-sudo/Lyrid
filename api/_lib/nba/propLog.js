@@ -103,9 +103,9 @@ function whyOf(p) {
   return null;
 }
 
-// Usage-shift context the NBA engine already computed. detectUsageFunnel is not
-// on the NBA analyze path, so this stores the minutes-model teammate-out bump,
-// the "teammate out — usage funnel" why, and season rates — never a made-up score.
+// Usage-shift context the NBA engine already computed, plus the NBA shadow
+// detector snapshot when analyze attached one. The shared basketball
+// detectUsageFunnel scorer stays on the WNBA path.
 export function usageShiftOf(p) {
   if (!p) return null;
   const flags = p.minutesFlags || null;
@@ -115,9 +115,11 @@ export function usageShiftOf(p) {
   const minutesCount = flags && flags.teammatesOut != null ? Number(flags.teammatesOut) : null;
   const namedCount = teammates ? teammates.length : null;
   const usageFunnelWhy = why.some((w) => /teammate out\s+[—-]\s+usage funnel/i.test(w));
+  const detector = detectorOf(p);
   const hasAny = minutesCount != null || namedCount != null || usageFunnelWhy
     || (drivers && (drivers.usgPct != null || drivers.astPct != null || drivers.trbPct != null))
-    || p.roleUncertain != null;
+    || p.roleUncertain != null
+    || detector != null;
   if (!hasAny) return null;
   return {
     teammatesOutCount: minutesCount != null ? minutesCount : namedCount,
@@ -130,7 +132,26 @@ export function usageShiftOf(p) {
     fg3aRate: drivers ? asNum(drivers.fg3aRate) : null,
     ftr: drivers ? asNum(drivers.ftr) : null,
     roleUncertain: p.roleUncertain != null ? !!p.roleUncertain : null,
-    detector: null,
+    detector,
+  };
+}
+
+function detectorOf(p) {
+  const d = p && (p.usageFunnel || (p.usageShift && p.usageShift.detector) || p.detector);
+  if (!d || typeof d !== 'object') return null;
+  return {
+    shadow: d.shadow != null ? !!d.shadow : true,
+    funnelActive: !!d.funnelActive,
+    funnelSources: Array.isArray(d.funnelSources) ? d.funnelSources : [],
+    missingMinutes: asNum(d.missingMinutes),
+    missingUsage: asNum(d.missingUsage),
+    role: asText(d.role) || 'none',
+    samePositionSource: d.samePositionSource != null ? !!d.samePositionSource : false,
+    nextMan: d.nextMan != null ? !!d.nextMan : false,
+    minutesBump: asNum(d.minutesBump),
+    usageBump: asNum(d.usageBump),
+    playerMpg: asNum(d.playerMpg),
+    playerUsgPct: asNum(d.playerUsgPct),
   };
 }
 
@@ -138,8 +159,14 @@ export function usageShiftOf(p) {
 // not gate TAKE / LEAN / AVOID on these; they are stored so misses can be grouped.
 export function deriveSignals(p) {
   if (!p) return [];
-  if (Array.isArray(p.signalsFired) && p.signalsFired.length) return p.signalsFired.map(String);
-  if (Array.isArray(p.signals) && p.signals.length) return p.signals.map(String);
+  const preset = (Array.isArray(p.signalsFired) && p.signalsFired.length)
+    ? p.signalsFired.map(String)
+    : (Array.isArray(p.signals) && p.signals.length ? p.signals.map(String) : null);
+  if (preset) {
+    const detector = detectorOf(p);
+    if (detector && detector.funnelActive && !preset.includes('usage_funnel')) preset.push('usage_funnel');
+    return [...new Set(preset)];
+  }
   const tags = [];
   const flags = p.minutesFlags || {};
   const scheme = p.schemeFlags || p.flags || {};
@@ -151,6 +178,8 @@ export function deriveSignals(p) {
   if (flags.blowoutRisk >= 0.5 || /blowout starter-pull/.test(why)) tags.push('blowout_starter_pull');
   if (flags.blowoutGarbageTime || /garbage-time/.test(why)) tags.push('blowout_garbage');
   if (flags.teammatesOut || /teammate out/.test(why) || (teammatesOutOf(p) || []).length) tags.push('teammate_out');
+  const detector = detectorOf(p);
+  if (detector && detector.funnelActive) tags.push('usage_funnel');
   if (p.roleUncertain || flags.roleUncertain || /role uncertain/.test(why)) tags.push('role_uncertain');
   if (p.listedOut || /^out$/i.test(String(p.injuryStatus || ''))) tags.push('listed_out');
   if (p.listedDoubtful || /^doubtful$/i.test(String(p.injuryStatus || ''))) tags.push('listed_doubtful');
@@ -186,6 +215,7 @@ export function analysisContextOf(p) {
     teammateOutRisk: p.teammateOutRisk != null ? !!p.teammateOutRisk : null,
     teammateOutReason: asText(p.teammateOutReason),
     usageShift: usage,
+    usageFunnel: detectorOf(p),
     why,
     signalsFired: signals,
     schemeFlags: p.schemeFlags || p.flags || null,
@@ -223,9 +253,7 @@ export function analysisContextOf(p) {
 }
 
 export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withContext = true } = {}) {
-  const signals = (Array.isArray(p.signalsFired) && p.signalsFired.length)
-    ? p.signalsFired
-    : (Array.isArray(p.signals) && p.signals.length ? p.signals : deriveSignals(p));
+  const signals = deriveSignals(p);
   const row = {
     pick_id: p.pickId, date: p.date, game_id: p.gameId || null,
     player: p.player || null, player_id: p.playerId != null ? String(p.playerId) : null,
@@ -253,9 +281,9 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     row.teammate_out_risk = p.teammateOutRisk != null ? !!p.teammateOutRisk : null;
     row.teammate_out_reason = asText(p.teammateOutReason);
     row.usage_shift = usage;
-    row.usage_funnel = usage
-      ? !!(usage.usageFunnelWhy || (usage.teammatesOutCount != null && usage.teammatesOutCount > 0))
-      : null;
+    // True only for a real source + beneficiary pair from the NBA shadow detector.
+    // A teammate-out count or the old minutes-model why-string is not enough.
+    row.usage_funnel = usage && usage.detector ? !!usage.detector.funnelActive : (usage ? false : null);
     row.usg_pct = usage ? usage.usgPct : (p.drivers ? asNum(p.drivers.usgPct) : null);
     row.verdict_reason = asText(p.verdictReason);
     row.why_reasons = whyOf(p);
@@ -293,6 +321,7 @@ export function slateLogPicks(rows, date) {
     projMinutes: c.projMinutes ?? null,
     drivers: c.drivers || null,
     roleUncertain: c.roleUncertain != null ? !!c.roleUncertain : null,
+    usageFunnel: c.usageFunnel || null,
     schemeFlags: c.schemeFlags || c.flags || null,
     schemeScore: c.schemeScore != null ? c.schemeScore : null,
     schemeUnderFactors: c.schemeUnderFactors != null ? c.schemeUnderFactors : null,

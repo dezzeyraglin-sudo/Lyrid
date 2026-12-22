@@ -29,6 +29,7 @@ import { buildPlayerCardInfo, hitRatesForLine } from '../_lib/nba/playerCardInfo
 import { normalizeNbaTeam, sameNbaTeam, getByNbaTeam } from '../_lib/nba/teamAbbr.js';
 import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { applyAccuracyGuards, dedupeBestPerPlayer } from '../_lib/nba/accuracyGuards.js';
+import { buildNbaFunnelTeam, detectNbaUsageFunnel, attachNbaUsageFunnel, ratesFromGameLog } from '../_lib/nba/usageFunnel.js';
 
 // America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
 export function todayISO(now = new Date()) { return chicagoDateISO(now); }
@@ -325,6 +326,12 @@ export async function analyzeSlate(io) {
     m.gameId = game.gameId; m.date = date;
     if (mm.ok) { m.projMinutes = mm.projMinutes; m.minutesCV = mm.cv; m.minutes = { flags: mm.flags }; }
     else m._minutesFail = mm.reason || mm.error || 'minutes ok:false'; // probe
+    // Shadow-funnel rates only. Live minutes / projections stay on the model above.
+    const shadowRates = ratesFromGameLog(gameLog);
+    m.gameLog = gameLog;
+    m.seasonMpg = shadowRates.mpg;
+    m.seasonPpg = shadowRates.ppg;
+    m.usgPct = adv?.usgPct ?? m.drivers?.usgPct ?? null;
 
     // --- opponent-defense adjustment on the shot profile (modest, capped) ---
     if (m.matchup && m.shotProfile) {
@@ -361,6 +368,20 @@ export async function analyzeSlate(io) {
     }
 
     merged.push(m);
+  }
+
+  // Shadow usage-funnel read, computed after live minutes and before verdicts.
+  // Attached only after TAKE / LEAN / AVOID so it cannot change a verdict.
+  const funnelById = {};
+  const funnelTeams = [...new Set(merged.map((m) => normalizeNbaTeam(m.currentTeam)).filter(Boolean))];
+  for (const team of funnelTeams) {
+    const teamCtx = buildNbaFunnelTeam({
+      teamAbbr: team, rosterIndex, injuryIdx, bbrefAdv, slatePlayers: merged,
+    });
+    for (const m of merged) {
+      if (!m.id || !sameNbaTeam(m.currentTeam, team)) continue;
+      funnelById[String(m.id)] = detectNbaUsageFunnel(m, teamCtx);
+    }
   }
 
   // Evaluate the whole slate ONCE; the board shows all players, logging uses the bets.
@@ -506,8 +527,8 @@ export async function analyzeSlate(io) {
   }
 
   const guard = (arr) => (arr || []).map((c) => applyAccuracyGuards(c, { teammatesOut: c.teammatesOut || [], pos: c.pos }));
-  const candOut = withVerdicts(guard(attach(candidates)));
-  const slateOut = withVerdicts(guard(attach(slatePlayers)));
+  const candOut = attachNbaUsageFunnel(withVerdicts(guard(attach(candidates))), funnelById);
+  const slateOut = attachNbaUsageFunnel(withVerdicts(guard(attach(slatePlayers))), funnelById);
   const verdictBoard = buildVerdictBoard(slateOut);
   // One best market per player on the ranked board lists (playerCards keep every market).
   for (const k of ['take', 'lean']) verdictBoard[k] = dedupeBestPerPlayer(verdictBoard[k]);

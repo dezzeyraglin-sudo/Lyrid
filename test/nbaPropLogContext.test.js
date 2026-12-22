@@ -91,7 +91,7 @@ await test('toLogRow writes queryable context columns and a detailed analysis_co
   assert.strictEqual(row.usage_shift.usgPct, 18.2);
   assert.strictEqual(row.usage_shift.detector, null);
   assert.strictEqual(row.teammates_out_count, 2);
-  assert.strictEqual(row.usage_funnel, true);
+  assert.strictEqual(row.usage_funnel, false);
   assert.strictEqual(row.usg_pct, 18.2);
   assert.strictEqual(row.verdict_reason, analyzed().verdictReason);
   assert.deepStrictEqual(row.why_reasons, analyzed().why);
@@ -135,6 +135,9 @@ await test('analyze.js still logs the full slate and now attaches injury / minut
   assert.match(src, /injuryStatus: m\.injuryStatus/);
   assert.match(src, /minutesFlags: \(m\.minutes && m\.minutes\.flags\)/);
   assert.match(src, /drivers: m\.drivers/);
+  assert.match(src, /attachNbaUsageFunnel/);
+  assert.match(src, /detectNbaUsageFunnel/);
+  assert.doesNotMatch(src, /from ['"].*basketball\/usageFunnel/);
 });
 
 await test('evaluate rows keep injury and minutes context for logging without changing isBet fields', () => {
@@ -155,7 +158,7 @@ await test('logPicks writes the new context fields on every row', async () => {
     assert.strictEqual(post.body[0].injury_status, 'Questionable');
     assert.strictEqual(post.body[0].teammate_out_risk, true);
     assert.strictEqual(post.body[0].usage_shift.usageFunnelWhy, true);
-    assert.strictEqual(post.body[0].usage_funnel, true);
+    assert.strictEqual(post.body[0].usage_funnel, false);
     assert.strictEqual(post.body[0].teammates_out_count, 2);
     assert.strictEqual(post.body[0].usg_pct, 18.2);
     assert.strictEqual(post.body[0].verdict_reason, analyzed().verdictReason);
@@ -230,7 +233,7 @@ await test('every analyzed slate row writes groupable archetype, injury, usage a
     assert.ok(row.archetype_key, 'archetype key required');
     assert.strictEqual(row.injury_status, 'Available');
     assert.strictEqual(row.teammates_out_count, 2);
-    assert.strictEqual(row.usage_funnel, true);
+    assert.strictEqual(row.usage_funnel, false);
     assert.strictEqual(row.usg_pct, 24.1);
     assert.ok(row.verdict_reason, 'verdict reason required');
     assert.strictEqual(row.analysis_context.injury.status, 'Available');
