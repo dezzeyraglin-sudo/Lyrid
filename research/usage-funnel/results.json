@@ -1,0 +1,3356 @@
+{
+  "window": {
+    "from": "2026-10-20",
+    "to": "2026-12-21"
+  },
+  "definitions": {
+    "rotationAbsence": "prior games >= 5, prior mpg >= 18, sat or missing from box",
+    "starAbsence": "rotation absence AND (prior mpg >= 28 OR prior USG% >= 24 OR prior ppg >= 18)",
+    "highUsageAbsence": "rotation absence AND prior USG% >= 24",
+    "usagePct": "100 * ((FGA + 0.44*FTA + TOV) * (TmMP / 5)) / (MP * TmPoss)",
+    "walkForward": "baselines use only games before the target game",
+    "naiveOver": "actual stat vs player prior mean; NOT a sportsbook line"
+  },
+  "box": {
+    "games": 435,
+    "playerGamesWithPrior": 7163,
+    "absenceEvents": 451,
+    "teamGamesWithRotationOut": 451,
+    "contexts": {
+      "no_rotation_out": {
+        "n": 2724,
+        "dMin": {
+          "n": 2724,
+          "mean": -0.737,
+          "median": -0.5,
+          "shareUp": 0.4567,
+          "shareDown": 0.536
+        },
+        "dUsg": {
+          "n": 2724,
+          "mean": -0.251,
+          "median": -0.584,
+          "shareUp": 0.4618,
+          "shareDown": 0.5382
+        },
+        "dPts": {
+          "n": 2724,
+          "mean": -0.528,
+          "median": -1,
+          "shareUp": 0.4123,
+          "shareDown": 0.58
+        },
+        "dReb": {
+          "n": 2724,
+          "mean": -0.18,
+          "median": -0.4,
+          "shareUp": 0.4042,
+          "shareDown": 0.5797
+        },
+        "dAst": {
+          "n": 2724,
+          "mean": -0.121,
+          "median": -0.294,
+          "shareUp": 0.4079,
+          "shareDown": 0.565
+        },
+        "naivePtsOver": {
+          "over": 1123,
+          "under": 1580,
+          "push": 21,
+          "n": 2703,
+          "overRate": 0.4155
+        },
+        "naiveRebOver": {
+          "over": 1101,
+          "under": 1579,
+          "push": 44,
+          "n": 2680,
+          "overRate": 0.4108
+        },
+        "naiveAstOver": {
+          "over": 1111,
+          "under": 1539,
+          "push": 74,
+          "n": 2650,
+          "overRate": 0.4192
+        },
+        "naivePtsOverMedian": {
+          "over": 1137,
+          "under": 1395,
+          "push": 192,
+          "n": 2532,
+          "overRate": 0.4491
+        }
+      },
+      "any_rotation_out": {
+        "n": 4439,
+        "dMin": {
+          "n": 4439,
+          "mean": 1.514,
+          "median": 1.556,
+          "shareUp": 0.6035,
+          "shareDown": 0.3906
+        },
+        "dUsg": {
+          "n": 4439,
+          "mean": 0.363,
+          "median": 0.161,
+          "shareUp": 0.5103,
+          "shareDown": 0.4897
+        },
+        "dPts": {
+          "n": 4439,
+          "mean": 0.845,
+          "median": 0.2,
+          "shareUp": 0.5112,
+          "shareDown": 0.4839
+        },
+        "dReb": {
+          "n": 4439,
+          "mean": 0.21,
+          "median": -0.048,
+          "shareUp": 0.481,
+          "shareDown": 0.5017
+        },
+        "dAst": {
+          "n": 4439,
+          "mean": 0.201,
+          "median": 0,
+          "shareUp": 0.4735,
+          "shareDown": 0.499
+        },
+        "naivePtsOver": {
+          "over": 2269,
+          "under": 2148,
+          "push": 22,
+          "n": 4417,
+          "overRate": 0.5137
+        },
+        "naiveRebOver": {
+          "over": 2135,
+          "under": 2227,
+          "push": 77,
+          "n": 4362,
+          "overRate": 0.4895
+        },
+        "naiveAstOver": {
+          "over": 2102,
+          "under": 2215,
+          "push": 122,
+          "n": 4317,
+          "overRate": 0.4869
+        },
+        "naivePtsOverMedian": {
+          "over": 2327,
+          "under": 1829,
+          "push": 283,
+          "n": 4156,
+          "overRate": 0.5599
+        }
+      },
+      "two_plus_rotation_out": {
+        "n": 1967,
+        "dMin": {
+          "n": 1967,
+          "mean": 2.546,
+          "median": 2.4,
+          "shareUp": 0.6553,
+          "shareDown": 0.3386
+        },
+        "dUsg": {
+          "n": 1967,
+          "mean": 0.436,
+          "median": 0.18,
+          "shareUp": 0.513,
+          "shareDown": 0.487
+        },
+        "dPts": {
+          "n": 1967,
+          "mean": 1.321,
+          "median": 0.5,
+          "shareUp": 0.5333,
+          "shareDown": 0.4606
+        },
+        "dReb": {
+          "n": 1967,
+          "mean": 0.339,
+          "median": 0.071,
+          "shareUp": 0.5064,
+          "shareDown": 0.4779
+        },
+        "dAst": {
+          "n": 1967,
+          "mean": 0.337,
+          "median": 0.083,
+          "shareUp": 0.5084,
+          "shareDown": 0.4662
+        },
+        "naivePtsOver": {
+          "over": 1049,
+          "under": 906,
+          "push": 12,
+          "n": 1955,
+          "overRate": 0.5366
+        },
+        "naiveRebOver": {
+          "over": 996,
+          "under": 940,
+          "push": 31,
+          "n": 1936,
+          "overRate": 0.5145
+        },
+        "naiveAstOver": {
+          "over": 1000,
+          "under": 917,
+          "push": 50,
+          "n": 1917,
+          "overRate": 0.5216
+        },
+        "naivePtsOverMedian": {
+          "over": 1086,
+          "under": 751,
+          "push": 130,
+          "n": 1837,
+          "overRate": 0.5912
+        }
+      },
+      "star_out": {
+        "n": 3153,
+        "dMin": {
+          "n": 3153,
+          "mean": 1.864,
+          "median": 1.813,
+          "shareUp": 0.6181,
+          "shareDown": 0.3761
+        },
+        "dUsg": {
+          "n": 3153,
+          "mean": 0.586,
+          "median": 0.443,
+          "shareUp": 0.5297,
+          "shareDown": 0.4703
+        },
+        "dPts": {
+          "n": 3153,
+          "mean": 1.099,
+          "median": 0.391,
+          "shareUp": 0.5287,
+          "shareDown": 0.4659
+        },
+        "dReb": {
+          "n": 3153,
+          "mean": 0.262,
+          "median": 0,
+          "shareUp": 0.4932,
+          "shareDown": 0.4922
+        },
+        "dAst": {
+          "n": 3153,
+          "mean": 0.266,
+          "median": 0,
+          "shareUp": 0.4891,
+          "shareDown": 0.4821
+        },
+        "naivePtsOver": {
+          "over": 1667,
+          "under": 1469,
+          "push": 17,
+          "n": 3136,
+          "overRate": 0.5316
+        },
+        "naiveRebOver": {
+          "over": 1555,
+          "under": 1552,
+          "push": 46,
+          "n": 3107,
+          "overRate": 0.5005
+        },
+        "naiveAstOver": {
+          "over": 1542,
+          "under": 1520,
+          "push": 91,
+          "n": 3062,
+          "overRate": 0.5036
+        },
+        "naivePtsOverMedian": {
+          "over": 1715,
+          "under": 1223,
+          "push": 215,
+          "n": 2938,
+          "overRate": 0.5837
+        }
+      },
+      "high_usage_out": {
+        "n": 2087,
+        "dMin": {
+          "n": 2087,
+          "mean": 2.212,
+          "median": 2.125,
+          "shareUp": 0.6339,
+          "shareDown": 0.3618
+        },
+        "dUsg": {
+          "n": 2087,
+          "mean": 0.994,
+          "median": 0.832,
+          "shareUp": 0.5568,
+          "shareDown": 0.4432
+        },
+        "dPts": {
+          "n": 2087,
+          "mean": 1.316,
+          "median": 0.708,
+          "shareUp": 0.5467,
+          "shareDown": 0.4471
+        },
+        "dReb": {
+          "n": 2087,
+          "mean": 0.352,
+          "median": 0.059,
+          "shareUp": 0.5036,
+          "shareDown": 0.4825
+        },
+        "dAst": {
+          "n": 2087,
+          "mean": 0.317,
+          "median": 0.04,
+          "shareUp": 0.5007,
+          "shareDown": 0.4705
+        },
+        "naivePtsOver": {
+          "over": 1141,
+          "under": 933,
+          "push": 13,
+          "n": 2074,
+          "overRate": 0.5501
+        },
+        "naiveRebOver": {
+          "over": 1051,
+          "under": 1007,
+          "push": 29,
+          "n": 2058,
+          "overRate": 0.5107
+        },
+        "naiveAstOver": {
+          "over": 1045,
+          "under": 982,
+          "push": 60,
+          "n": 2027,
+          "overRate": 0.5155
+        },
+        "naivePtsOverMedian": {
+          "over": 1168,
+          "under": 782,
+          "push": 137,
+          "n": 1950,
+          "overRate": 0.599
+        }
+      },
+      "same_pos_star_out": {
+        "n": 1447,
+        "dMin": {
+          "n": 1447,
+          "mean": 2.931,
+          "median": 2.773,
+          "shareUp": 0.6745,
+          "shareDown": 0.32
+        },
+        "dUsg": {
+          "n": 1447,
+          "mean": 0.707,
+          "median": 0.624,
+          "shareUp": 0.5439,
+          "shareDown": 0.4561
+        },
+        "dPts": {
+          "n": 1447,
+          "mean": 1.719,
+          "median": 1.067,
+          "shareUp": 0.5674,
+          "shareDown": 0.4278
+        },
+        "dReb": {
+          "n": 1447,
+          "mean": 0.439,
+          "median": 0.167,
+          "shareUp": 0.5321,
+          "shareDown": 0.452
+        },
+        "dAst": {
+          "n": 1447,
+          "mean": 0.418,
+          "median": 0.1,
+          "shareUp": 0.5142,
+          "shareDown": 0.4596
+        },
+        "naivePtsOver": {
+          "over": 821,
+          "under": 619,
+          "push": 7,
+          "n": 1440,
+          "overRate": 0.5701
+        },
+        "naiveRebOver": {
+          "over": 770,
+          "under": 654,
+          "push": 23,
+          "n": 1424,
+          "overRate": 0.5407
+        },
+        "naiveAstOver": {
+          "over": 744,
+          "under": 665,
+          "push": 38,
+          "n": 1409,
+          "overRate": 0.528
+        },
+        "naivePtsOverMedian": {
+          "over": 844,
+          "under": 514,
+          "push": 89,
+          "n": 1358,
+          "overRate": 0.6215
+        }
+      },
+      "star_out_other_pos": {
+        "n": 1706,
+        "dMin": {
+          "n": 1706,
+          "mean": 0.959,
+          "median": 1,
+          "shareUp": 0.5703,
+          "shareDown": 0.4238
+        },
+        "dUsg": {
+          "n": 1706,
+          "mean": 0.483,
+          "median": 0.203,
+          "shareUp": 0.5176,
+          "shareDown": 0.4824
+        },
+        "dPts": {
+          "n": 1706,
+          "mean": 0.572,
+          "median": 0,
+          "shareUp": 0.4959,
+          "shareDown": 0.4982
+        },
+        "dReb": {
+          "n": 1706,
+          "mean": 0.111,
+          "median": -0.167,
+          "shareUp": 0.4601,
+          "shareDown": 0.5264
+        },
+        "dAst": {
+          "n": 1706,
+          "mean": 0.137,
+          "median": -0.042,
+          "shareUp": 0.4678,
+          "shareDown": 0.5012
+        },
+        "naivePtsOver": {
+          "over": 846,
+          "under": 850,
+          "push": 10,
+          "n": 1696,
+          "overRate": 0.4988
+        },
+        "naiveRebOver": {
+          "over": 785,
+          "under": 898,
+          "push": 23,
+          "n": 1683,
+          "overRate": 0.4664
+        },
+        "naiveAstOver": {
+          "over": 798,
+          "under": 855,
+          "push": 53,
+          "n": 1653,
+          "overRate": 0.4828
+        },
+        "naivePtsOverMedian": {
+          "over": 871,
+          "under": 709,
+          "push": 126,
+          "n": 1580,
+          "overRate": 0.5513
+        }
+      }
+    },
+    "nextManSamePos": {
+      "n": 374,
+      "dMin": {
+        "n": 374,
+        "mean": 2,
+        "median": 2.49,
+        "shareUp": 0.6524,
+        "shareDown": 0.3396
+      },
+      "dUsg": {
+        "n": 374,
+        "mean": 1.85,
+        "median": 1.436,
+        "shareUp": 0.6337,
+        "shareDown": 0.3663
+      },
+      "dPts": {
+        "n": 374,
+        "mean": 1.802,
+        "median": 1.376,
+        "shareUp": 0.5829,
+        "shareDown": 0.4091
+      },
+      "dReb": {
+        "n": 374,
+        "mean": 0.253,
+        "median": 0.026,
+        "shareUp": 0.5,
+        "shareDown": 0.4866
+      },
+      "dAst": {
+        "n": 374,
+        "mean": 0.38,
+        "median": 0.089,
+        "shareUp": 0.5107,
+        "shareDown": 0.4679
+      },
+      "naivePtsOver": {
+        "over": 218,
+        "under": 153,
+        "push": 3,
+        "n": 371,
+        "overRate": 0.5876
+      },
+      "naiveRebOver": {
+        "over": 187,
+        "under": 182,
+        "push": 5,
+        "n": 369,
+        "overRate": 0.5068
+      },
+      "naiveAstOver": {
+        "over": 191,
+        "under": 175,
+        "push": 8,
+        "n": 366,
+        "overRate": 0.5219
+      },
+      "naivePtsOverMedian": {
+        "over": 220,
+        "under": 143,
+        "push": 11,
+        "n": 363,
+        "overRate": 0.6061
+      }
+    },
+    "topRemainingUsg": {
+      "n": 319,
+      "dMin": {
+        "n": 319,
+        "mean": 1.394,
+        "median": 1.813,
+        "shareUp": 0.6552,
+        "shareDown": 0.3386
+      },
+      "dUsg": {
+        "n": 319,
+        "mean": 0.487,
+        "median": 0.328,
+        "shareUp": 0.5204,
+        "shareDown": 0.4796
+      },
+      "dPts": {
+        "n": 319,
+        "mean": 1.36,
+        "median": 1.115,
+        "shareUp": 0.5611,
+        "shareDown": 0.4326
+      },
+      "dReb": {
+        "n": 319,
+        "mean": 0.162,
+        "median": -0.105,
+        "shareUp": 0.4608,
+        "shareDown": 0.5172
+      },
+      "dAst": {
+        "n": 319,
+        "mean": 0.237,
+        "median": 0,
+        "shareUp": 0.4984,
+        "shareDown": 0.4765
+      },
+      "naivePtsOver": {
+        "over": 179,
+        "under": 138,
+        "push": 2,
+        "n": 317,
+        "overRate": 0.5647
+      },
+      "naiveRebOver": {
+        "over": 147,
+        "under": 165,
+        "push": 7,
+        "n": 312,
+        "overRate": 0.4712
+      },
+      "naiveAstOver": {
+        "over": 159,
+        "under": 152,
+        "push": 8,
+        "n": 311,
+        "overRate": 0.5113
+      },
+      "naivePtsOverMedian": {
+        "over": 181,
+        "under": 128,
+        "push": 10,
+        "n": 309,
+        "overRate": 0.5858
+      }
+    },
+    "highUsageOutNextMan": {
+      "n": 258,
+      "dMin": {
+        "n": 258,
+        "mean": 2.527,
+        "median": 3.254,
+        "shareUp": 0.6938,
+        "shareDown": 0.2984
+      },
+      "dUsg": {
+        "n": 258,
+        "mean": 2.492,
+        "median": 1.954,
+        "shareUp": 0.6744,
+        "shareDown": 0.3256
+      },
+      "dPts": {
+        "n": 258,
+        "mean": 2.36,
+        "median": 1.944,
+        "shareUp": 0.6047,
+        "shareDown": 0.3876
+      },
+      "dReb": {
+        "n": 258,
+        "mean": 0.31,
+        "median": 0,
+        "shareUp": 0.4961,
+        "shareDown": 0.4884
+      },
+      "dAst": {
+        "n": 258,
+        "mean": 0.475,
+        "median": 0.214,
+        "shareUp": 0.531,
+        "shareDown": 0.438
+      },
+      "naivePtsOver": {
+        "over": 156,
+        "under": 100,
+        "push": 2,
+        "n": 256,
+        "overRate": 0.6094
+      },
+      "naiveRebOver": {
+        "over": 128,
+        "under": 126,
+        "push": 4,
+        "n": 254,
+        "overRate": 0.5039
+      },
+      "naiveAstOver": {
+        "over": 137,
+        "under": 113,
+        "push": 8,
+        "n": 250,
+        "overRate": 0.548
+      },
+      "naivePtsOverMedian": {
+        "over": 156,
+        "under": 96,
+        "push": 6,
+        "n": 252,
+        "overRate": 0.619
+      }
+    },
+    "starOutByRole": {
+      "mpg_30_plus": {
+        "n": 635,
+        "dMin": {
+          "n": 635,
+          "mean": 0.135,
+          "median": 0.96,
+          "shareUp": 0.5874,
+          "shareDown": 0.4031
+        },
+        "dUsg": {
+          "n": 635,
+          "mean": 1.075,
+          "median": 0.654,
+          "shareUp": 0.5669,
+          "shareDown": 0.4331
+        },
+        "dPts": {
+          "n": 635,
+          "mean": 0.563,
+          "median": 0.333,
+          "shareUp": 0.526,
+          "shareDown": 0.4677
+        },
+        "dReb": {
+          "n": 635,
+          "mean": -0.239,
+          "median": -0.333,
+          "shareUp": 0.422,
+          "shareDown": 0.5622
+        },
+        "dAst": {
+          "n": 635,
+          "mean": 0.296,
+          "median": 0,
+          "shareUp": 0.4898,
+          "shareDown": 0.4945
+        },
+        "naivePtsOver": {
+          "over": 334,
+          "under": 297,
+          "push": 4,
+          "n": 631,
+          "overRate": 0.5293
+        },
+        "naiveRebOver": {
+          "over": 268,
+          "under": 357,
+          "push": 10,
+          "n": 625,
+          "overRate": 0.4288
+        },
+        "naiveAstOver": {
+          "over": 311,
+          "under": 314,
+          "push": 10,
+          "n": 625,
+          "overRate": 0.4976
+        }
+      },
+      "mpg_under_18": {
+        "n": 1115,
+        "dMin": {
+          "n": 1115,
+          "mean": 3.073,
+          "median": 2.643,
+          "shareUp": 0.6368,
+          "shareDown": 0.3587
+        },
+        "dUsg": {
+          "n": 1115,
+          "mean": -0.281,
+          "median": -0.567,
+          "shareUp": 0.4709,
+          "shareDown": 0.5291
+        },
+        "dPts": {
+          "n": 1115,
+          "mean": 1.391,
+          "median": 0.429,
+          "shareUp": 0.5291,
+          "shareDown": 0.461
+        },
+        "dReb": {
+          "n": 1115,
+          "mean": 0.556,
+          "median": 0.143,
+          "shareUp": 0.522,
+          "shareDown": 0.4637
+        },
+        "dAst": {
+          "n": 1115,
+          "mean": 0.255,
+          "median": -0.063,
+          "shareUp": 0.4583,
+          "shareDown": 0.5004
+        },
+        "naivePtsOver": {
+          "over": 590,
+          "under": 514,
+          "push": 11,
+          "n": 1104,
+          "overRate": 0.5344
+        },
+        "naiveRebOver": {
+          "over": 582,
+          "under": 517,
+          "push": 16,
+          "n": 1099,
+          "overRate": 0.5296
+        },
+        "naiveAstOver": {
+          "over": 511,
+          "under": 558,
+          "push": 46,
+          "n": 1069,
+          "overRate": 0.478
+        }
+      },
+      "mpg_24_30": {
+        "n": 640,
+        "dMin": {
+          "n": 640,
+          "mean": 1.695,
+          "median": 2.207,
+          "shareUp": 0.6422,
+          "shareDown": 0.3547
+        },
+        "dUsg": {
+          "n": 640,
+          "mean": 1.288,
+          "median": 1.03,
+          "shareUp": 0.5875,
+          "shareDown": 0.4125
+        },
+        "dPts": {
+          "n": 640,
+          "mean": 1.233,
+          "median": 0.66,
+          "shareUp": 0.55,
+          "shareDown": 0.4469
+        },
+        "dReb": {
+          "n": 640,
+          "mean": 0.323,
+          "median": 0.179,
+          "shareUp": 0.5234,
+          "shareDown": 0.4609
+        },
+        "dAst": {
+          "n": 640,
+          "mean": 0.281,
+          "median": 0.125,
+          "shareUp": 0.5266,
+          "shareDown": 0.4422
+        },
+        "naivePtsOver": {
+          "over": 352,
+          "under": 286,
+          "push": 2,
+          "n": 638,
+          "overRate": 0.5517
+        },
+        "naiveRebOver": {
+          "over": 335,
+          "under": 295,
+          "push": 10,
+          "n": 630,
+          "overRate": 0.5317
+        },
+        "naiveAstOver": {
+          "over": 337,
+          "under": 283,
+          "push": 20,
+          "n": 620,
+          "overRate": 0.5435
+        }
+      },
+      "mpg_18_24": {
+        "n": 763,
+        "dMin": {
+          "n": 763,
+          "mean": 1.677,
+          "median": 1.5,
+          "shareUp": 0.5963,
+          "shareDown": 0.3971
+        },
+        "dUsg": {
+          "n": 763,
+          "mean": 0.855,
+          "median": 0.523,
+          "shareUp": 0.536,
+          "shareDown": 0.464
+        },
+        "dPts": {
+          "n": 763,
+          "mean": 1.004,
+          "median": 0.2,
+          "shareUp": 0.5125,
+          "shareDown": 0.4875
+        },
+        "dReb": {
+          "n": 763,
+          "mean": 0.196,
+          "median": -0.083,
+          "shareUp": 0.4849,
+          "shareDown": 0.502
+        },
+        "dAst": {
+          "n": 763,
+          "mean": 0.243,
+          "median": 0.042,
+          "shareUp": 0.502,
+          "shareDown": 0.4784
+        },
+        "naivePtsOver": {
+          "over": 391,
+          "under": 372,
+          "push": 0,
+          "n": 763,
+          "overRate": 0.5125
+        },
+        "naiveRebOver": {
+          "over": 370,
+          "under": 383,
+          "push": 10,
+          "n": 753,
+          "overRate": 0.4914
+        },
+        "naiveAstOver": {
+          "over": 383,
+          "under": 365,
+          "push": 15,
+          "n": 748,
+          "overRate": 0.512
+        }
+      }
+    },
+    "starOutByUsage": {
+      "usg_28_plus": {
+        "n": 206,
+        "dMin": {
+          "n": 206,
+          "mean": 1.047,
+          "median": 1.789,
+          "shareUp": 0.665,
+          "shareDown": 0.335
+        },
+        "dUsg": {
+          "n": 206,
+          "mean": -0.677,
+          "median": -0.178,
+          "shareUp": 0.4903,
+          "shareDown": 0.5097
+        },
+        "dPts": {
+          "n": 206,
+          "mean": 0.953,
+          "median": 0.613,
+          "shareUp": 0.534,
+          "shareDown": 0.466
+        },
+        "dReb": {
+          "n": 206,
+          "mean": -0.051,
+          "median": -0.167,
+          "shareUp": 0.4369,
+          "shareDown": 0.5534
+        },
+        "dAst": {
+          "n": 206,
+          "mean": 0.217,
+          "median": 0,
+          "shareUp": 0.4903,
+          "shareDown": 0.4806
+        },
+        "naivePtsOver": {
+          "over": 110,
+          "under": 96,
+          "push": 0,
+          "n": 206,
+          "overRate": 0.534
+        },
+        "naiveRebOver": {
+          "over": 90,
+          "under": 114,
+          "push": 2,
+          "n": 204,
+          "overRate": 0.4412
+        },
+        "naiveAstOver": {
+          "over": 101,
+          "under": 99,
+          "push": 6,
+          "n": 200,
+          "overRate": 0.505
+        }
+      },
+      "usg_under_16": {
+        "n": 1145,
+        "dMin": {
+          "n": 1145,
+          "mean": 2.183,
+          "median": 1.87,
+          "shareUp": 0.6131,
+          "shareDown": 0.3808
+        },
+        "dUsg": {
+          "n": 1145,
+          "mean": 1.193,
+          "median": 0.639,
+          "shareUp": 0.5572,
+          "shareDown": 0.4428
+        },
+        "dPts": {
+          "n": 1145,
+          "mean": 0.987,
+          "median": 0.143,
+          "shareUp": 0.5057,
+          "shareDown": 0.4882
+        },
+        "dReb": {
+          "n": 1145,
+          "mean": 0.564,
+          "median": 0.25,
+          "shareUp": 0.5319,
+          "shareDown": 0.4568
+        },
+        "dAst": {
+          "n": 1145,
+          "mean": 0.207,
+          "median": -0.063,
+          "shareUp": 0.4646,
+          "shareDown": 0.5022
+        },
+        "naivePtsOver": {
+          "over": 579,
+          "under": 559,
+          "push": 7,
+          "n": 1138,
+          "overRate": 0.5088
+        },
+        "naiveRebOver": {
+          "over": 609,
+          "under": 523,
+          "push": 13,
+          "n": 1132,
+          "overRate": 0.538
+        },
+        "naiveAstOver": {
+          "over": 532,
+          "under": 575,
+          "push": 38,
+          "n": 1107,
+          "overRate": 0.4806
+        }
+      },
+      "usg_16_20": {
+        "n": 917,
+        "dMin": {
+          "n": 917,
+          "mean": 1.843,
+          "median": 2.125,
+          "shareUp": 0.6227,
+          "shareDown": 0.3751
+        },
+        "dUsg": {
+          "n": 917,
+          "mean": 0.893,
+          "median": 0.888,
+          "shareUp": 0.5474,
+          "shareDown": 0.4526
+        },
+        "dPts": {
+          "n": 917,
+          "mean": 1.387,
+          "median": 0.765,
+          "shareUp": 0.5616,
+          "shareDown": 0.4329
+        },
+        "dReb": {
+          "n": 917,
+          "mean": 0.113,
+          "median": -0.15,
+          "shareUp": 0.4678,
+          "shareDown": 0.5158
+        },
+        "dAst": {
+          "n": 917,
+          "mean": 0.272,
+          "median": 0.056,
+          "shareUp": 0.5071,
+          "shareDown": 0.4744
+        },
+        "naivePtsOver": {
+          "over": 515,
+          "under": 397,
+          "push": 5,
+          "n": 912,
+          "overRate": 0.5647
+        },
+        "naiveRebOver": {
+          "over": 429,
+          "under": 473,
+          "push": 15,
+          "n": 902,
+          "overRate": 0.4756
+        },
+        "naiveAstOver": {
+          "over": 465,
+          "under": 435,
+          "push": 17,
+          "n": 900,
+          "overRate": 0.5167
+        }
+      },
+      "usg_24_28": {
+        "n": 322,
+        "dMin": {
+          "n": 322,
+          "mean": 2.081,
+          "median": 1.753,
+          "shareUp": 0.6149,
+          "shareDown": 0.3727
+        },
+        "dUsg": {
+          "n": 322,
+          "mean": 0.172,
+          "median": 0.343,
+          "shareUp": 0.5186,
+          "shareDown": 0.4814
+        },
+        "dPts": {
+          "n": 322,
+          "mean": 1.311,
+          "median": 1.103,
+          "shareUp": 0.5683,
+          "shareDown": 0.4255
+        },
+        "dReb": {
+          "n": 322,
+          "mean": 0.105,
+          "median": -0.082,
+          "shareUp": 0.4814,
+          "shareDown": 0.5062
+        },
+        "dAst": {
+          "n": 322,
+          "mean": 0.405,
+          "median": 0.106,
+          "shareUp": 0.5093,
+          "shareDown": 0.4658
+        },
+        "naivePtsOver": {
+          "over": 183,
+          "under": 137,
+          "push": 2,
+          "n": 320,
+          "overRate": 0.5719
+        },
+        "naiveRebOver": {
+          "over": 155,
+          "under": 163,
+          "push": 4,
+          "n": 318,
+          "overRate": 0.4874
+        },
+        "naiveAstOver": {
+          "over": 164,
+          "under": 150,
+          "push": 8,
+          "n": 314,
+          "overRate": 0.5223
+        }
+      },
+      "usg_20_24": {
+        "n": 563,
+        "dMin": {
+          "n": 563,
+          "mean": 1.423,
+          "median": 1.471,
+          "shareUp": 0.6057,
+          "shareDown": 0.3854
+        },
+        "dUsg": {
+          "n": 563,
+          "mean": -0.452,
+          "median": -0.464,
+          "shareUp": 0.4654,
+          "shareDown": 0.5346
+        },
+        "dPts": {
+          "n": 563,
+          "mean": 0.787,
+          "median": 0,
+          "shareUp": 0.4973,
+          "shareDown": 0.4973
+        },
+        "dReb": {
+          "n": 563,
+          "mean": 0.091,
+          "median": 0,
+          "shareUp": 0.4831,
+          "shareDown": 0.4956
+        },
+        "dAst": {
+          "n": 563,
+          "mean": 0.316,
+          "median": 0,
+          "shareUp": 0.4973,
+          "shareDown": 0.4636
+        },
+        "naivePtsOver": {
+          "over": 280,
+          "under": 280,
+          "push": 3,
+          "n": 560,
+          "overRate": 0.5
+        },
+        "naiveRebOver": {
+          "over": 272,
+          "under": 279,
+          "push": 12,
+          "n": 551,
+          "overRate": 0.4936
+        },
+        "naiveAstOver": {
+          "over": 280,
+          "under": 261,
+          "push": 22,
+          "n": 541,
+          "overRate": 0.5176
+        }
+      }
+    },
+    "anyOutByRole": {
+      "mpg_30_plus": {
+        "n": 979,
+        "dMin": {
+          "n": 979,
+          "mean": 0.141,
+          "median": 0.808,
+          "shareUp": 0.5863,
+          "shareDown": 0.4055
+        },
+        "dUsg": {
+          "n": 979,
+          "mean": 0.52,
+          "median": 0.374,
+          "shareUp": 0.524,
+          "shareDown": 0.476
+        },
+        "dPts": {
+          "n": 979,
+          "mean": 0.222,
+          "median": 0.111,
+          "shareUp": 0.5026,
+          "shareDown": 0.4934
+        },
+        "dReb": {
+          "n": 979,
+          "mean": -0.187,
+          "median": -0.308,
+          "shareUp": 0.4311,
+          "shareDown": 0.5516
+        },
+        "dAst": {
+          "n": 979,
+          "mean": 0.184,
+          "median": -0.037,
+          "shareUp": 0.4852,
+          "shareDown": 0.5005
+        },
+        "naivePtsOver": {
+          "over": 492,
+          "under": 483,
+          "push": 4,
+          "n": 975,
+          "overRate": 0.5046
+        },
+        "naiveRebOver": {
+          "over": 422,
+          "under": 540,
+          "push": 17,
+          "n": 962,
+          "overRate": 0.4387
+        },
+        "naiveAstOver": {
+          "over": 475,
+          "under": 490,
+          "push": 14,
+          "n": 965,
+          "overRate": 0.4922
+        }
+      },
+      "mpg_under_18": {
+        "n": 1496,
+        "dMin": {
+          "n": 1496,
+          "mean": 2.584,
+          "median": 2.167,
+          "shareUp": 0.6183,
+          "shareDown": 0.3763
+        },
+        "dUsg": {
+          "n": 1496,
+          "mean": -0.173,
+          "median": -0.382,
+          "shareUp": 0.4773,
+          "shareDown": 0.5227
+        },
+        "dPts": {
+          "n": 1496,
+          "mean": 1.173,
+          "median": 0.222,
+          "shareUp": 0.5127,
+          "shareDown": 0.4779
+        },
+        "dReb": {
+          "n": 1496,
+          "mean": 0.503,
+          "median": 0.083,
+          "shareUp": 0.5087,
+          "shareDown": 0.4726
+        },
+        "dAst": {
+          "n": 1496,
+          "mean": 0.225,
+          "median": -0.091,
+          "shareUp": 0.4479,
+          "shareDown": 0.5114
+        },
+        "naivePtsOver": {
+          "over": 767,
+          "under": 715,
+          "push": 14,
+          "n": 1482,
+          "overRate": 0.5175
+        },
+        "naiveRebOver": {
+          "over": 761,
+          "under": 707,
+          "push": 28,
+          "n": 1468,
+          "overRate": 0.5184
+        },
+        "naiveAstOver": {
+          "over": 670,
+          "under": 765,
+          "push": 61,
+          "n": 1435,
+          "overRate": 0.4669
+        }
+      },
+      "mpg_24_30": {
+        "n": 901,
+        "dMin": {
+          "n": 901,
+          "mean": 1.383,
+          "median": 2.125,
+          "shareUp": 0.6215,
+          "shareDown": 0.3751
+        },
+        "dUsg": {
+          "n": 901,
+          "mean": 0.803,
+          "median": 0.565,
+          "shareUp": 0.5416,
+          "shareDown": 0.4584
+        },
+        "dPts": {
+          "n": 901,
+          "mean": 1.024,
+          "median": 0.407,
+          "shareUp": 0.5305,
+          "shareDown": 0.4661
+        },
+        "dReb": {
+          "n": 901,
+          "mean": 0.199,
+          "median": 0,
+          "shareUp": 0.4961,
+          "shareDown": 0.4895
+        },
+        "dAst": {
+          "n": 901,
+          "mean": 0.173,
+          "median": 0,
+          "shareUp": 0.4917,
+          "shareDown": 0.4828
+        },
+        "naivePtsOver": {
+          "over": 478,
+          "under": 420,
+          "push": 3,
+          "n": 898,
+          "overRate": 0.5323
+        },
+        "naiveRebOver": {
+          "over": 447,
+          "under": 441,
+          "push": 13,
+          "n": 888,
+          "overRate": 0.5034
+        },
+        "naiveAstOver": {
+          "over": 443,
+          "under": 435,
+          "push": 23,
+          "n": 878,
+          "overRate": 0.5046
+        }
+      },
+      "mpg_18_24": {
+        "n": 1063,
+        "dMin": {
+          "n": 1063,
+          "mean": 1.384,
+          "median": 1.4,
+          "shareUp": 0.5833,
+          "shareDown": 0.4102
+        },
+        "dUsg": {
+          "n": 1063,
+          "mean": 0.597,
+          "median": 0.312,
+          "shareUp": 0.5174,
+          "shareDown": 0.4826
+        },
+        "dPts": {
+          "n": 1063,
+          "mean": 0.808,
+          "median": 0.059,
+          "shareUp": 0.5005,
+          "shareDown": 0.4986
+        },
+        "dReb": {
+          "n": 1063,
+          "mean": 0.174,
+          "median": -0.111,
+          "shareUp": 0.4751,
+          "shareDown": 0.5071
+        },
+        "dAst": {
+          "n": 1063,
+          "mean": 0.207,
+          "median": 0,
+          "shareUp": 0.4835,
+          "shareDown": 0.4939
+        },
+        "naivePtsOver": {
+          "over": 532,
+          "under": 530,
+          "push": 1,
+          "n": 1062,
+          "overRate": 0.5009
+        },
+        "naiveRebOver": {
+          "over": 505,
+          "under": 539,
+          "push": 19,
+          "n": 1044,
+          "overRate": 0.4837
+        },
+        "naiveAstOver": {
+          "over": 514,
+          "under": 525,
+          "push": 24,
+          "n": 1039,
+          "overRate": 0.4947
+        }
+      }
+    },
+    "noOutByRole": {
+      "mpg_24_30": {
+        "n": 663,
+        "dMin": {
+          "n": 663,
+          "mean": -0.671,
+          "median": -0.412,
+          "shareUp": 0.4646,
+          "shareDown": 0.5309
+        },
+        "dUsg": {
+          "n": 663,
+          "mean": -0.043,
+          "median": -0.283,
+          "shareUp": 0.4842,
+          "shareDown": 0.5158
+        },
+        "dPts": {
+          "n": 663,
+          "mean": -0.469,
+          "median": -1,
+          "shareUp": 0.4253,
+          "shareDown": 0.5686
+        },
+        "dReb": {
+          "n": 663,
+          "mean": -0.113,
+          "median": -0.3,
+          "shareUp": 0.4374,
+          "shareDown": 0.5445
+        },
+        "dAst": {
+          "n": 663,
+          "mean": -0.11,
+          "median": -0.286,
+          "shareUp": 0.4344,
+          "shareDown": 0.549
+        },
+        "naivePtsOver": {
+          "over": 282,
+          "under": 377,
+          "push": 4,
+          "n": 659,
+          "overRate": 0.4279
+        },
+        "naiveRebOver": {
+          "over": 290,
+          "under": 361,
+          "push": 12,
+          "n": 651,
+          "overRate": 0.4455
+        },
+        "naiveAstOver": {
+          "over": 288,
+          "under": 364,
+          "push": 11,
+          "n": 652,
+          "overRate": 0.4417
+        }
+      },
+      "mpg_30_plus": {
+        "n": 746,
+        "dMin": {
+          "n": 746,
+          "mean": -0.379,
+          "median": 0.333,
+          "shareUp": 0.5214,
+          "shareDown": 0.4678
+        },
+        "dUsg": {
+          "n": 746,
+          "mean": -0.761,
+          "median": -0.836,
+          "shareUp": 0.429,
+          "shareDown": 0.571
+        },
+        "dPts": {
+          "n": 746,
+          "mean": -0.738,
+          "median": -1.115,
+          "shareUp": 0.4303,
+          "shareDown": 0.567
+        },
+        "dReb": {
+          "n": 746,
+          "mean": -0.123,
+          "median": -0.4,
+          "shareUp": 0.433,
+          "shareDown": 0.5576
+        },
+        "dAst": {
+          "n": 746,
+          "mean": -0.133,
+          "median": -0.211,
+          "shareUp": 0.4464,
+          "shareDown": 0.5362
+        },
+        "naivePtsOver": {
+          "over": 321,
+          "under": 423,
+          "push": 2,
+          "n": 744,
+          "overRate": 0.4315
+        },
+        "naiveRebOver": {
+          "over": 323,
+          "under": 416,
+          "push": 7,
+          "n": 739,
+          "overRate": 0.4371
+        },
+        "naiveAstOver": {
+          "over": 333,
+          "under": 400,
+          "push": 13,
+          "n": 733,
+          "overRate": 0.4543
+        }
+      },
+      "mpg_18_24": {
+        "n": 593,
+        "dMin": {
+          "n": 593,
+          "mean": -1.384,
+          "median": -1.143,
+          "shareUp": 0.4047,
+          "shareDown": 0.5902
+        },
+        "dUsg": {
+          "n": 593,
+          "mean": -0.099,
+          "median": -0.167,
+          "shareUp": 0.4924,
+          "shareDown": 0.5076
+        },
+        "dPts": {
+          "n": 593,
+          "mean": -0.56,
+          "median": -1.2,
+          "shareUp": 0.4148,
+          "shareDown": 0.5852
+        },
+        "dReb": {
+          "n": 593,
+          "mean": -0.328,
+          "median": -0.6,
+          "shareUp": 0.3761,
+          "shareDown": 0.6054
+        },
+        "dAst": {
+          "n": 593,
+          "mean": -0.137,
+          "median": -0.357,
+          "shareUp": 0.398,
+          "shareDown": 0.5734
+        },
+        "naivePtsOver": {
+          "over": 246,
+          "under": 347,
+          "push": 0,
+          "n": 593,
+          "overRate": 0.4148
+        },
+        "naiveRebOver": {
+          "over": 223,
+          "under": 359,
+          "push": 11,
+          "n": 582,
+          "overRate": 0.3832
+        },
+        "naiveAstOver": {
+          "over": 236,
+          "under": 340,
+          "push": 17,
+          "n": 576,
+          "overRate": 0.4097
+        }
+      },
+      "mpg_under_18": {
+        "n": 722,
+        "dMin": {
+          "n": 722,
+          "mean": -0.637,
+          "median": -0.809,
+          "shareUp": 0.4252,
+          "shareDown": 0.5665
+        },
+        "dUsg": {
+          "n": 722,
+          "mean": -0.041,
+          "median": -1.181,
+          "shareUp": 0.4501,
+          "shareDown": 0.5499
+        },
+        "dPts": {
+          "n": 722,
+          "mean": -0.337,
+          "median": -1,
+          "shareUp": 0.3795,
+          "shareDown": 0.5997
+        },
+        "dReb": {
+          "n": 722,
+          "mean": -0.177,
+          "median": -0.4,
+          "shareUp": 0.367,
+          "shareDown": 0.6136
+        },
+        "dAst": {
+          "n": 722,
+          "mean": -0.105,
+          "median": -0.294,
+          "shareUp": 0.3518,
+          "shareDown": 0.6025
+        },
+        "naivePtsOver": {
+          "over": 274,
+          "under": 433,
+          "push": 15,
+          "n": 707,
+          "overRate": 0.3876
+        },
+        "naiveRebOver": {
+          "over": 265,
+          "under": 443,
+          "push": 14,
+          "n": 708,
+          "overRate": 0.3743
+        },
+        "naiveAstOver": {
+          "over": 254,
+          "under": 435,
+          "push": 33,
+          "n": 689,
+          "overRate": 0.3687
+        }
+      }
+    },
+    "samePosStarByRole": {
+      "mpg_30_plus": {
+        "n": 219,
+        "dMin": {
+          "n": 219,
+          "mean": 0.35,
+          "median": 1.15,
+          "shareUp": 0.589,
+          "shareDown": 0.4018
+        },
+        "dUsg": {
+          "n": 219,
+          "mean": 1.794,
+          "median": 1.417,
+          "shareUp": 0.653,
+          "shareDown": 0.347
+        },
+        "dPts": {
+          "n": 219,
+          "mean": 1.121,
+          "median": 0.923,
+          "shareUp": 0.5571,
+          "shareDown": 0.4338
+        },
+        "dReb": {
+          "n": 219,
+          "mean": -0.303,
+          "median": -0.476,
+          "shareUp": 0.4064,
+          "shareDown": 0.5753
+        },
+        "dAst": {
+          "n": 219,
+          "mean": 0.295,
+          "median": 0,
+          "shareUp": 0.4886,
+          "shareDown": 0.4977
+        },
+        "naivePtsOver": {
+          "over": 122,
+          "under": 95,
+          "push": 2,
+          "n": 217,
+          "overRate": 0.5622
+        },
+        "naiveRebOver": {
+          "over": 89,
+          "under": 126,
+          "push": 4,
+          "n": 215,
+          "overRate": 0.414
+        },
+        "naiveAstOver": {
+          "over": 107,
+          "under": 109,
+          "push": 3,
+          "n": 216,
+          "overRate": 0.4954
+        }
+      },
+      "mpg_24_30": {
+        "n": 337,
+        "dMin": {
+          "n": 337,
+          "mean": 1.894,
+          "median": 2.333,
+          "shareUp": 0.6499,
+          "shareDown": 0.3442
+        },
+        "dUsg": {
+          "n": 337,
+          "mean": 1.156,
+          "median": 1.133,
+          "shareUp": 0.5727,
+          "shareDown": 0.4273
+        },
+        "dPts": {
+          "n": 337,
+          "mean": 1.225,
+          "median": 0.391,
+          "shareUp": 0.5341,
+          "shareDown": 0.4629
+        },
+        "dReb": {
+          "n": 337,
+          "mean": 0.383,
+          "median": 0.286,
+          "shareUp": 0.5608,
+          "shareDown": 0.4303
+        },
+        "dAst": {
+          "n": 337,
+          "mean": 0.43,
+          "median": 0.231,
+          "shareUp": 0.5549,
+          "shareDown": 0.4154
+        },
+        "naivePtsOver": {
+          "over": 180,
+          "under": 156,
+          "push": 1,
+          "n": 336,
+          "overRate": 0.5357
+        },
+        "naiveRebOver": {
+          "over": 189,
+          "under": 145,
+          "push": 3,
+          "n": 334,
+          "overRate": 0.5659
+        },
+        "naiveAstOver": {
+          "over": 187,
+          "under": 140,
+          "push": 10,
+          "n": 327,
+          "overRate": 0.5719
+        }
+      },
+      "mpg_18_24": {
+        "n": 327,
+        "dMin": {
+          "n": 327,
+          "mean": 3.64,
+          "median": 3.313,
+          "shareUp": 0.7125,
+          "shareDown": 0.2844
+        },
+        "dUsg": {
+          "n": 327,
+          "mean": 1.264,
+          "median": 0.882,
+          "shareUp": 0.5719,
+          "shareDown": 0.4281
+        },
+        "dPts": {
+          "n": 327,
+          "mean": 2.08,
+          "median": 1.769,
+          "shareUp": 0.6086,
+          "shareDown": 0.3914
+        },
+        "dReb": {
+          "n": 327,
+          "mean": 0.554,
+          "median": 0.2,
+          "shareUp": 0.5382,
+          "shareDown": 0.4434
+        },
+        "dAst": {
+          "n": 327,
+          "mean": 0.615,
+          "median": 0.333,
+          "shareUp": 0.5657,
+          "shareDown": 0.419
+        },
+        "naivePtsOver": {
+          "over": 199,
+          "under": 128,
+          "push": 0,
+          "n": 327,
+          "overRate": 0.6086
+        },
+        "naiveRebOver": {
+          "over": 176,
+          "under": 145,
+          "push": 6,
+          "n": 321,
+          "overRate": 0.5483
+        },
+        "naiveAstOver": {
+          "over": 185,
+          "under": 137,
+          "push": 5,
+          "n": 322,
+          "overRate": 0.5745
+        }
+      },
+      "mpg_under_18": {
+        "n": 564,
+        "dMin": {
+          "n": 564,
+          "mean": 4.142,
+          "median": 3.905,
+          "shareUp": 0.7004,
+          "shareDown": 0.2943
+        },
+        "dUsg": {
+          "n": 564,
+          "mean": -0.306,
+          "median": -0.726,
+          "shareUp": 0.4681,
+          "shareDown": 0.5319
+        },
+        "dPts": {
+          "n": 564,
+          "mean": 2.038,
+          "median": 1.092,
+          "shareUp": 0.5674,
+          "shareDown": 0.4255
+        },
+        "dReb": {
+          "n": 564,
+          "mean": 0.695,
+          "median": 0.279,
+          "shareUp": 0.5603,
+          "shareDown": 0.422
+        },
+        "dAst": {
+          "n": 564,
+          "mean": 0.343,
+          "median": 0,
+          "shareUp": 0.4699,
+          "shareDown": 0.4947
+        },
+        "naivePtsOver": {
+          "over": 320,
+          "under": 240,
+          "push": 4,
+          "n": 560,
+          "overRate": 0.5714
+        },
+        "naiveRebOver": {
+          "over": 316,
+          "under": 238,
+          "push": 10,
+          "n": 554,
+          "overRate": 0.5704
+        },
+        "naiveAstOver": {
+          "over": 265,
+          "under": 279,
+          "push": 20,
+          "n": 544,
+          "overRate": 0.4871
+        }
+      }
+    }
+  },
+  "absorb": {
+    "teamGames": 319,
+    "topMinGainerRole": {
+      "mpg_18_24": 84,
+      "mpg_under_18": 175,
+      "mpg_24_30": 48,
+      "mpg_30_plus": 12
+    },
+    "topUsgGainerRole": {
+      "mpg_18_24": 71,
+      "mpg_24_30": 61,
+      "mpg_30_plus": 72,
+      "mpg_under_18": 115
+    },
+    "topMinGainerSamePos": {
+      "yes": 189,
+      "no": 130
+    },
+    "topUsgGainerSamePos": {
+      "yes": 137,
+      "no": 182
+    },
+    "meanTopMinGain": 11.81,
+    "meanTopUsgGain": 12.0127
+  },
+  "props": {
+    "available": true,
+    "loggedRows": 534,
+    "joined": 515,
+    "unmatched": 19,
+    "takeRecord": {
+      "wins": 65,
+      "losses": 59,
+      "pushes": 2,
+      "n": 124,
+      "hitRate": 0.5242
+    },
+    "legacyRecord": {
+      "wins": 187,
+      "losses": 200,
+      "n": 387
+    },
+    "contextsAllLogged": {
+      "all_joined": {
+        "rows": 515,
+        "loggedSide": {
+          "n": 515,
+          "decided": 511,
+          "wins": 252,
+          "losses": 259,
+          "pushes": 4,
+          "hitRate": 0.4932,
+          "overRate": 0.4266,
+          "overs": 218,
+          "unders": 293
+        },
+        "overs": {
+          "n": 215,
+          "wins": 85,
+          "losses": 126,
+          "pushes": 4,
+          "hitRate": 0.4028
+        },
+        "unders": {
+          "n": 300,
+          "wins": 167,
+          "losses": 133,
+          "pushes": 0,
+          "hitRate": 0.5567
+        },
+        "actualOverRate": 0.4266
+      },
+      "no_rotation_out": {
+        "rows": 84,
+        "loggedSide": {
+          "n": 84,
+          "decided": 84,
+          "wins": 44,
+          "losses": 40,
+          "pushes": 0,
+          "hitRate": 0.5238,
+          "overRate": 0.4524,
+          "overs": 38,
+          "unders": 46
+        },
+        "overs": {
+          "n": 42,
+          "wins": 20,
+          "losses": 22,
+          "pushes": 0,
+          "hitRate": 0.4762
+        },
+        "unders": {
+          "n": 42,
+          "wins": 24,
+          "losses": 18,
+          "pushes": 0,
+          "hitRate": 0.5714
+        },
+        "actualOverRate": 0.4524
+      },
+      "any_rotation_out": {
+        "rows": 431,
+        "loggedSide": {
+          "n": 431,
+          "decided": 427,
+          "wins": 208,
+          "losses": 219,
+          "pushes": 4,
+          "hitRate": 0.4871,
+          "overRate": 0.4215,
+          "overs": 180,
+          "unders": 247
+        },
+        "overs": {
+          "n": 173,
+          "wins": 65,
+          "losses": 104,
+          "pushes": 4,
+          "hitRate": 0.3846
+        },
+        "unders": {
+          "n": 258,
+          "wins": 143,
+          "losses": 115,
+          "pushes": 0,
+          "hitRate": 0.5543
+        },
+        "actualOverRate": 0.4215
+      },
+      "two_plus_rotation_out": {
+        "rows": 307,
+        "loggedSide": {
+          "n": 307,
+          "decided": 305,
+          "wins": 157,
+          "losses": 148,
+          "pushes": 2,
+          "hitRate": 0.5148,
+          "overRate": 0.4295,
+          "overs": 131,
+          "unders": 174
+        },
+        "overs": {
+          "n": 101,
+          "wins": 41,
+          "losses": 58,
+          "pushes": 2,
+          "hitRate": 0.4141
+        },
+        "unders": {
+          "n": 206,
+          "wins": 116,
+          "losses": 90,
+          "pushes": 0,
+          "hitRate": 0.5631
+        },
+        "actualOverRate": 0.4295
+      },
+      "star_out": {
+        "rows": 318,
+        "loggedSide": {
+          "n": 318,
+          "decided": 314,
+          "wins": 166,
+          "losses": 148,
+          "pushes": 4,
+          "hitRate": 0.5287,
+          "overRate": 0.4331,
+          "overs": 136,
+          "unders": 178
+        },
+        "overs": {
+          "n": 110,
+          "wins": 47,
+          "losses": 59,
+          "pushes": 4,
+          "hitRate": 0.4434
+        },
+        "unders": {
+          "n": 208,
+          "wins": 119,
+          "losses": 89,
+          "pushes": 0,
+          "hitRate": 0.5721
+        },
+        "actualOverRate": 0.4331
+      },
+      "high_usage_out": {
+        "rows": 260,
+        "loggedSide": {
+          "n": 260,
+          "decided": 256,
+          "wins": 137,
+          "losses": 119,
+          "pushes": 4,
+          "hitRate": 0.5352,
+          "overRate": 0.4375,
+          "overs": 112,
+          "unders": 144
+        },
+        "overs": {
+          "n": 91,
+          "wins": 40,
+          "losses": 47,
+          "pushes": 4,
+          "hitRate": 0.4598
+        },
+        "unders": {
+          "n": 169,
+          "wins": 97,
+          "losses": 72,
+          "pushes": 0,
+          "hitRate": 0.574
+        },
+        "actualOverRate": 0.4375
+      },
+      "same_pos_star_out": {
+        "rows": 158,
+        "loggedSide": {
+          "n": 158,
+          "decided": 156,
+          "wins": 79,
+          "losses": 77,
+          "pushes": 2,
+          "hitRate": 0.5064,
+          "overRate": 0.4551,
+          "overs": 71,
+          "unders": 85
+        },
+        "overs": {
+          "n": 48,
+          "wins": 20,
+          "losses": 26,
+          "pushes": 2,
+          "hitRate": 0.4348
+        },
+        "unders": {
+          "n": 110,
+          "wins": 59,
+          "losses": 51,
+          "pushes": 0,
+          "hitRate": 0.5364
+        },
+        "actualOverRate": 0.4551
+      },
+      "star_out_minutes_up": {
+        "rows": 127,
+        "loggedSide": {
+          "n": 127,
+          "decided": 127,
+          "wins": 65,
+          "losses": 62,
+          "pushes": 0,
+          "hitRate": 0.5118,
+          "overRate": 0.5276,
+          "overs": 67,
+          "unders": 60
+        },
+        "overs": {
+          "n": 17,
+          "wins": 11,
+          "losses": 6,
+          "pushes": 0,
+          "hitRate": 0.6471
+        },
+        "unders": {
+          "n": 110,
+          "wins": 54,
+          "losses": 56,
+          "pushes": 0,
+          "hitRate": 0.4909
+        },
+        "actualOverRate": 0.5276
+      },
+      "star_out_usage_up": {
+        "rows": 123,
+        "loggedSide": {
+          "n": 123,
+          "decided": 121,
+          "wins": 52,
+          "losses": 69,
+          "pushes": 2,
+          "hitRate": 0.4298,
+          "overRate": 0.6116,
+          "overs": 74,
+          "unders": 47
+        },
+        "overs": {
+          "n": 55,
+          "wins": 29,
+          "losses": 24,
+          "pushes": 2,
+          "hitRate": 0.5472
+        },
+        "unders": {
+          "n": 68,
+          "wins": 23,
+          "losses": 45,
+          "pushes": 0,
+          "hitRate": 0.3382
+        },
+        "actualOverRate": 0.6116
+      },
+      "star_out_bench": {
+        "rows": 121,
+        "loggedSide": {
+          "n": 121,
+          "decided": 120,
+          "wins": 72,
+          "losses": 48,
+          "pushes": 1,
+          "hitRate": 0.6,
+          "overRate": 0.4833,
+          "overs": 58,
+          "unders": 62
+        },
+        "overs": {
+          "n": 33,
+          "wins": 21,
+          "losses": 11,
+          "pushes": 1,
+          "hitRate": 0.6563
+        },
+        "unders": {
+          "n": 88,
+          "wins": 51,
+          "losses": 37,
+          "pushes": 0,
+          "hitRate": 0.5795
+        },
+        "actualOverRate": 0.4833
+      },
+      "star_out_starter": {
+        "rows": 125,
+        "loggedSide": {
+          "n": 125,
+          "decided": 123,
+          "wins": 68,
+          "losses": 55,
+          "pushes": 2,
+          "hitRate": 0.5528,
+          "overRate": 0.3821,
+          "overs": 47,
+          "unders": 76
+        },
+        "overs": {
+          "n": 38,
+          "wins": 14,
+          "losses": 22,
+          "pushes": 2,
+          "hitRate": 0.3889
+        },
+        "unders": {
+          "n": 87,
+          "wins": 54,
+          "losses": 33,
+          "pushes": 0,
+          "hitRate": 0.6207
+        },
+        "actualOverRate": 0.3821
+      },
+      "next_man_same_pos": {
+        "rows": 51,
+        "loggedSide": {
+          "n": 51,
+          "decided": 51,
+          "wins": 26,
+          "losses": 25,
+          "pushes": 0,
+          "hitRate": 0.5098,
+          "overRate": 0.3725,
+          "overs": 19,
+          "unders": 32
+        },
+        "overs": {
+          "n": 14,
+          "wins": 4,
+          "losses": 10,
+          "pushes": 0,
+          "hitRate": 0.2857
+        },
+        "unders": {
+          "n": 37,
+          "wins": 22,
+          "losses": 15,
+          "pushes": 0,
+          "hitRate": 0.5946
+        },
+        "actualOverRate": 0.3725
+      },
+      "top_remaining_usg": {
+        "rows": 40,
+        "loggedSide": {
+          "n": 40,
+          "decided": 40,
+          "wins": 27,
+          "losses": 13,
+          "pushes": 0,
+          "hitRate": 0.675,
+          "overRate": 0.3,
+          "overs": 12,
+          "unders": 28
+        },
+        "overs": {
+          "n": 9,
+          "wins": 4,
+          "losses": 5,
+          "pushes": 0,
+          "hitRate": 0.4444
+        },
+        "unders": {
+          "n": 31,
+          "wins": 23,
+          "losses": 8,
+          "pushes": 0,
+          "hitRate": 0.7419
+        },
+        "actualOverRate": 0.3
+      },
+      "high_usage_out_next_man": {
+        "rows": 46,
+        "loggedSide": {
+          "n": 46,
+          "decided": 46,
+          "wins": 22,
+          "losses": 24,
+          "pushes": 0,
+          "hitRate": 0.4783,
+          "overRate": 0.413,
+          "overs": 19,
+          "unders": 27
+        },
+        "overs": {
+          "n": 13,
+          "wins": 4,
+          "losses": 9,
+          "pushes": 0,
+          "hitRate": 0.3077
+        },
+        "unders": {
+          "n": 33,
+          "wins": 18,
+          "losses": 15,
+          "pushes": 0,
+          "hitRate": 0.5455
+        },
+        "actualOverRate": 0.413
+      }
+    },
+    "contextsTakeOnly": {
+      "all_joined": {
+        "rows": 126,
+        "loggedSide": {
+          "n": 126,
+          "decided": 124,
+          "wins": 65,
+          "losses": 59,
+          "pushes": 2,
+          "hitRate": 0.5242,
+          "overRate": 0.4677,
+          "overs": 58,
+          "unders": 66
+        },
+        "overs": {
+          "n": 15,
+          "wins": 6,
+          "losses": 7,
+          "pushes": 2,
+          "hitRate": 0.4615
+        },
+        "unders": {
+          "n": 111,
+          "wins": 59,
+          "losses": 52,
+          "pushes": 0,
+          "hitRate": 0.5315
+        },
+        "actualOverRate": 0.4677
+      },
+      "no_rotation_out": {
+        "rows": 26,
+        "loggedSide": {
+          "n": 26,
+          "decided": 26,
+          "wins": 12,
+          "losses": 14,
+          "pushes": 0,
+          "hitRate": 0.4615,
+          "overRate": 0.5,
+          "overs": 13,
+          "unders": 13
+        },
+        "overs": {
+          "n": 1,
+          "wins": 0,
+          "losses": 1,
+          "pushes": 0,
+          "hitRate": 0
+        },
+        "unders": {
+          "n": 25,
+          "wins": 12,
+          "losses": 13,
+          "pushes": 0,
+          "hitRate": 0.48
+        },
+        "actualOverRate": 0.5
+      },
+      "any_rotation_out": {
+        "rows": 100,
+        "loggedSide": {
+          "n": 100,
+          "decided": 98,
+          "wins": 53,
+          "losses": 45,
+          "pushes": 2,
+          "hitRate": 0.5408,
+          "overRate": 0.4592,
+          "overs": 45,
+          "unders": 53
+        },
+        "overs": {
+          "n": 14,
+          "wins": 6,
+          "losses": 6,
+          "pushes": 2,
+          "hitRate": 0.5
+        },
+        "unders": {
+          "n": 86,
+          "wins": 47,
+          "losses": 39,
+          "pushes": 0,
+          "hitRate": 0.5465
+        },
+        "actualOverRate": 0.4592
+      },
+      "two_plus_rotation_out": {
+        "rows": 81,
+        "loggedSide": {
+          "n": 81,
+          "decided": 80,
+          "wins": 39,
+          "losses": 41,
+          "pushes": 1,
+          "hitRate": 0.4875,
+          "overRate": 0.5,
+          "overs": 40,
+          "unders": 40
+        },
+        "overs": {
+          "n": 8,
+          "wins": 3,
+          "losses": 4,
+          "pushes": 1,
+          "hitRate": 0.4286
+        },
+        "unders": {
+          "n": 73,
+          "wins": 36,
+          "losses": 37,
+          "pushes": 0,
+          "hitRate": 0.4932
+        },
+        "actualOverRate": 0.5
+      },
+      "star_out": {
+        "rows": 82,
+        "loggedSide": {
+          "n": 82,
+          "decided": 80,
+          "wins": 48,
+          "losses": 32,
+          "pushes": 2,
+          "hitRate": 0.6,
+          "overRate": 0.3875,
+          "overs": 31,
+          "unders": 49
+        },
+        "overs": {
+          "n": 11,
+          "wins": 4,
+          "losses": 5,
+          "pushes": 2,
+          "hitRate": 0.4444
+        },
+        "unders": {
+          "n": 71,
+          "wins": 44,
+          "losses": 27,
+          "pushes": 0,
+          "hitRate": 0.6197
+        },
+        "actualOverRate": 0.3875
+      },
+      "high_usage_out": {
+        "rows": 73,
+        "loggedSide": {
+          "n": 73,
+          "decided": 71,
+          "wins": 41,
+          "losses": 30,
+          "pushes": 2,
+          "hitRate": 0.5775,
+          "overRate": 0.3944,
+          "overs": 28,
+          "unders": 43
+        },
+        "overs": {
+          "n": 6,
+          "wins": 1,
+          "losses": 3,
+          "pushes": 2,
+          "hitRate": 0.25
+        },
+        "unders": {
+          "n": 67,
+          "wins": 40,
+          "losses": 27,
+          "pushes": 0,
+          "hitRate": 0.597
+        },
+        "actualOverRate": 0.3944
+      },
+      "same_pos_star_out": {
+        "rows": 42,
+        "loggedSide": {
+          "n": 42,
+          "decided": 41,
+          "wins": 23,
+          "losses": 18,
+          "pushes": 1,
+          "hitRate": 0.561,
+          "overRate": 0.439,
+          "overs": 18,
+          "unders": 23
+        },
+        "overs": {
+          "n": 3,
+          "wins": 1,
+          "losses": 1,
+          "pushes": 1,
+          "hitRate": 0.5
+        },
+        "unders": {
+          "n": 39,
+          "wins": 22,
+          "losses": 17,
+          "pushes": 0,
+          "hitRate": 0.5641
+        },
+        "actualOverRate": 0.439
+      },
+      "star_out_minutes_up": {
+        "rows": 45,
+        "loggedSide": {
+          "n": 45,
+          "decided": 45,
+          "wins": 27,
+          "losses": 18,
+          "pushes": 0,
+          "hitRate": 0.6,
+          "overRate": 0.4222,
+          "overs": 19,
+          "unders": 26
+        },
+        "overs": {
+          "n": 1,
+          "wins": 1,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": 1
+        },
+        "unders": {
+          "n": 44,
+          "wins": 26,
+          "losses": 18,
+          "pushes": 0,
+          "hitRate": 0.5909
+        },
+        "actualOverRate": 0.4222
+      },
+      "star_out_usage_up": {
+        "rows": 31,
+        "loggedSide": {
+          "n": 31,
+          "decided": 30,
+          "wins": 10,
+          "losses": 20,
+          "pushes": 1,
+          "hitRate": 0.3333,
+          "overRate": 0.6,
+          "overs": 18,
+          "unders": 12
+        },
+        "overs": {
+          "n": 3,
+          "wins": 0,
+          "losses": 2,
+          "pushes": 1,
+          "hitRate": 0
+        },
+        "unders": {
+          "n": 28,
+          "wins": 10,
+          "losses": 18,
+          "pushes": 0,
+          "hitRate": 0.3571
+        },
+        "actualOverRate": 0.6
+      },
+      "star_out_bench": {
+        "rows": 38,
+        "loggedSide": {
+          "n": 38,
+          "decided": 38,
+          "wins": 23,
+          "losses": 15,
+          "pushes": 0,
+          "hitRate": 0.6053,
+          "overRate": 0.3947,
+          "overs": 15,
+          "unders": 23
+        },
+        "overs": {
+          "n": 6,
+          "wins": 3,
+          "losses": 3,
+          "pushes": 0,
+          "hitRate": 0.5
+        },
+        "unders": {
+          "n": 32,
+          "wins": 20,
+          "losses": 12,
+          "pushes": 0,
+          "hitRate": 0.625
+        },
+        "actualOverRate": 0.3947
+      },
+      "star_out_starter": {
+        "rows": 36,
+        "loggedSide": {
+          "n": 36,
+          "decided": 34,
+          "wins": 22,
+          "losses": 12,
+          "pushes": 2,
+          "hitRate": 0.6471,
+          "overRate": 0.3529,
+          "overs": 12,
+          "unders": 22
+        },
+        "overs": {
+          "n": 4,
+          "wins": 1,
+          "losses": 1,
+          "pushes": 2,
+          "hitRate": 0.5
+        },
+        "unders": {
+          "n": 32,
+          "wins": 21,
+          "losses": 11,
+          "pushes": 0,
+          "hitRate": 0.6563
+        },
+        "actualOverRate": 0.3529
+      },
+      "next_man_same_pos": {
+        "rows": 14,
+        "loggedSide": {
+          "n": 14,
+          "decided": 14,
+          "wins": 9,
+          "losses": 5,
+          "pushes": 0,
+          "hitRate": 0.6429,
+          "overRate": 0.3571,
+          "overs": 5,
+          "unders": 9
+        },
+        "overs": {
+          "n": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null
+        },
+        "unders": {
+          "n": 14,
+          "wins": 9,
+          "losses": 5,
+          "pushes": 0,
+          "hitRate": 0.6429
+        },
+        "actualOverRate": 0.3571
+      },
+      "top_remaining_usg": {
+        "rows": 11,
+        "loggedSide": {
+          "n": 11,
+          "decided": 11,
+          "wins": 10,
+          "losses": 1,
+          "pushes": 0,
+          "hitRate": 0.9091,
+          "overRate": 0.0909,
+          "overs": 1,
+          "unders": 10
+        },
+        "overs": {
+          "n": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null
+        },
+        "unders": {
+          "n": 11,
+          "wins": 10,
+          "losses": 1,
+          "pushes": 0,
+          "hitRate": 0.9091
+        },
+        "actualOverRate": 0.0909
+      },
+      "high_usage_out_next_man": {
+        "rows": 14,
+        "loggedSide": {
+          "n": 14,
+          "decided": 14,
+          "wins": 9,
+          "losses": 5,
+          "pushes": 0,
+          "hitRate": 0.6429,
+          "overRate": 0.3571,
+          "overs": 5,
+          "unders": 9
+        },
+        "overs": {
+          "n": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null
+        },
+        "unders": {
+          "n": 14,
+          "wins": 9,
+          "losses": 5,
+          "pushes": 0,
+          "hitRate": 0.6429
+        },
+        "actualOverRate": 0.3571
+      }
+    },
+    "starOutByMarket": {
+      "points": {
+        "loggedSide": {
+          "n": 59,
+          "decided": 59,
+          "wins": 26,
+          "losses": 33,
+          "pushes": 0,
+          "hitRate": 0.4407,
+          "overRate": 0.3729,
+          "overs": 22,
+          "unders": 37
+        },
+        "overs": {
+          "n": 29,
+          "wins": 9,
+          "losses": 20,
+          "pushes": 0,
+          "hitRate": 0.3103
+        },
+        "unders": {
+          "n": 30,
+          "wins": 17,
+          "losses": 13,
+          "pushes": 0,
+          "hitRate": 0.5667
+        },
+        "actualOverRate": 0.3729
+      },
+      "pra": {
+        "loggedSide": {
+          "n": 54,
+          "decided": 54,
+          "wins": 32,
+          "losses": 22,
+          "pushes": 0,
+          "hitRate": 0.5926,
+          "overRate": 0.4444,
+          "overs": 24,
+          "unders": 30
+        },
+        "overs": {
+          "n": 16,
+          "wins": 9,
+          "losses": 7,
+          "pushes": 0,
+          "hitRate": 0.5625
+        },
+        "unders": {
+          "n": 38,
+          "wins": 23,
+          "losses": 15,
+          "pushes": 0,
+          "hitRate": 0.6053
+        },
+        "actualOverRate": 0.4444
+      },
+      "pts_asts": {
+        "loggedSide": {
+          "n": 58,
+          "decided": 58,
+          "wins": 31,
+          "losses": 27,
+          "pushes": 0,
+          "hitRate": 0.5345,
+          "overRate": 0.3621,
+          "overs": 21,
+          "unders": 37
+        },
+        "overs": {
+          "n": 20,
+          "wins": 7,
+          "losses": 13,
+          "pushes": 0,
+          "hitRate": 0.35
+        },
+        "unders": {
+          "n": 38,
+          "wins": 24,
+          "losses": 14,
+          "pushes": 0,
+          "hitRate": 0.6316
+        },
+        "actualOverRate": 0.3621
+      },
+      "pts_rebs": {
+        "loggedSide": {
+          "n": 68,
+          "decided": 68,
+          "wins": 40,
+          "losses": 28,
+          "pushes": 0,
+          "hitRate": 0.5882,
+          "overRate": 0.4265,
+          "overs": 29,
+          "unders": 39
+        },
+        "overs": {
+          "n": 21,
+          "wins": 11,
+          "losses": 10,
+          "pushes": 0,
+          "hitRate": 0.5238
+        },
+        "unders": {
+          "n": 47,
+          "wins": 29,
+          "losses": 18,
+          "pushes": 0,
+          "hitRate": 0.617
+        },
+        "actualOverRate": 0.4265
+      },
+      "rebs_asts": {
+        "loggedSide": {
+          "n": 24,
+          "decided": 22,
+          "wins": 14,
+          "losses": 8,
+          "pushes": 2,
+          "hitRate": 0.6364,
+          "overRate": 0.4091,
+          "overs": 9,
+          "unders": 13
+        },
+        "overs": {
+          "n": 9,
+          "wins": 4,
+          "losses": 3,
+          "pushes": 2,
+          "hitRate": 0.5714
+        },
+        "unders": {
+          "n": 15,
+          "wins": 10,
+          "losses": 5,
+          "pushes": 0,
+          "hitRate": 0.6667
+        },
+        "actualOverRate": 0.4091
+      },
+      "rebounds": {
+        "loggedSide": {
+          "n": 32,
+          "decided": 31,
+          "wins": 11,
+          "losses": 20,
+          "pushes": 1,
+          "hitRate": 0.3548,
+          "overRate": 0.5806,
+          "overs": 18,
+          "unders": 13
+        },
+        "overs": {
+          "n": 11,
+          "wins": 4,
+          "losses": 6,
+          "pushes": 1,
+          "hitRate": 0.4
+        },
+        "unders": {
+          "n": 21,
+          "wins": 7,
+          "losses": 14,
+          "pushes": 0,
+          "hitRate": 0.3333
+        },
+        "actualOverRate": 0.5806
+      },
+      "assists": {
+        "loggedSide": {
+          "n": 23,
+          "decided": 22,
+          "wins": 12,
+          "losses": 10,
+          "pushes": 1,
+          "hitRate": 0.5455,
+          "overRate": 0.5909,
+          "overs": 13,
+          "unders": 9
+        },
+        "overs": {
+          "n": 4,
+          "wins": 3,
+          "losses": 0,
+          "pushes": 1,
+          "hitRate": 1
+        },
+        "unders": {
+          "n": 19,
+          "wins": 9,
+          "losses": 10,
+          "pushes": 0,
+          "hitRate": 0.4737
+        },
+        "actualOverRate": 0.5909
+      }
+    },
+    "takeStarOutByMarket": {
+      "points": {
+        "loggedSide": {
+          "n": 0,
+          "decided": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null,
+          "overRate": null,
+          "overs": 0,
+          "unders": 0
+        },
+        "overs": {
+          "n": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null
+        },
+        "unders": {
+          "n": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null
+        },
+        "actualOverRate": null
+      },
+      "pra": {
+        "loggedSide": {
+          "n": 15,
+          "decided": 15,
+          "wins": 10,
+          "losses": 5,
+          "pushes": 0,
+          "hitRate": 0.6667,
+          "overRate": 0.3333,
+          "overs": 5,
+          "unders": 10
+        },
+        "overs": {
+          "n": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null
+        },
+        "unders": {
+          "n": 15,
+          "wins": 10,
+          "losses": 5,
+          "pushes": 0,
+          "hitRate": 0.6667
+        },
+        "actualOverRate": 0.3333
+      },
+      "pts_asts": {
+        "loggedSide": {
+          "n": 20,
+          "decided": 20,
+          "wins": 11,
+          "losses": 9,
+          "pushes": 0,
+          "hitRate": 0.55,
+          "overRate": 0.45,
+          "overs": 9,
+          "unders": 11
+        },
+        "overs": {
+          "n": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null
+        },
+        "unders": {
+          "n": 20,
+          "wins": 11,
+          "losses": 9,
+          "pushes": 0,
+          "hitRate": 0.55
+        },
+        "actualOverRate": 0.45
+      },
+      "pts_rebs": {
+        "loggedSide": {
+          "n": 22,
+          "decided": 22,
+          "wins": 13,
+          "losses": 9,
+          "pushes": 0,
+          "hitRate": 0.5909,
+          "overRate": 0.4091,
+          "overs": 9,
+          "unders": 13
+        },
+        "overs": {
+          "n": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null
+        },
+        "unders": {
+          "n": 22,
+          "wins": 13,
+          "losses": 9,
+          "pushes": 0,
+          "hitRate": 0.5909
+        },
+        "actualOverRate": 0.4091
+      },
+      "rebs_asts": {
+        "loggedSide": {
+          "n": 13,
+          "decided": 12,
+          "wins": 8,
+          "losses": 4,
+          "pushes": 1,
+          "hitRate": 0.6667,
+          "overRate": 0.3333,
+          "overs": 4,
+          "unders": 8
+        },
+        "overs": {
+          "n": 5,
+          "wins": 2,
+          "losses": 2,
+          "pushes": 1,
+          "hitRate": 0.5
+        },
+        "unders": {
+          "n": 8,
+          "wins": 6,
+          "losses": 2,
+          "pushes": 0,
+          "hitRate": 0.75
+        },
+        "actualOverRate": 0.3333
+      },
+      "rebounds": {
+        "loggedSide": {
+          "n": 5,
+          "decided": 4,
+          "wins": 1,
+          "losses": 3,
+          "pushes": 1,
+          "hitRate": 0.25,
+          "overRate": 0.25,
+          "overs": 1,
+          "unders": 3
+        },
+        "overs": {
+          "n": 5,
+          "wins": 1,
+          "losses": 3,
+          "pushes": 1,
+          "hitRate": 0.25
+        },
+        "unders": {
+          "n": 0,
+          "wins": 0,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": null
+        },
+        "actualOverRate": 0.25
+      },
+      "assists": {
+        "loggedSide": {
+          "n": 7,
+          "decided": 7,
+          "wins": 5,
+          "losses": 2,
+          "pushes": 0,
+          "hitRate": 0.7143,
+          "overRate": 0.4286,
+          "overs": 3,
+          "unders": 4
+        },
+        "overs": {
+          "n": 1,
+          "wins": 1,
+          "losses": 0,
+          "pushes": 0,
+          "hitRate": 1
+        },
+        "unders": {
+          "n": 6,
+          "wins": 4,
+          "losses": 2,
+          "pushes": 0,
+          "hitRate": 0.6667
+        },
+        "actualOverRate": 0.4286
+      }
+    },
+    "starOutActualVsLine": {
+      "n": 314,
+      "overs": 136,
+      "unders": 178,
+      "pushes": 4,
+      "overRate": 0.4331
+    }
+  },
+  "sampleAbsenceEvents": [
+    {
+      "date": "2026-10-30",
+      "eventId": "401909280",
+      "team": "PHI",
+      "absences": [
+        {
+          "id": "3917376",
+          "name": "Jaylen Brown",
+          "pos": "G",
+          "mpg": 36.4,
+          "usg": 25.255,
+          "ppg": 20.6,
+          "star": true
+        }
+      ],
+      "rotationOut": 1,
+      "starOut": 1,
+      "highUsageOut": 1
+    },
+    {
+      "date": "2026-10-30",
+      "eventId": "401909282",
+      "team": "IND",
+      "absences": [
+        {
+          "id": "4278355",
+          "name": "Obi Toppin",
+          "pos": "F",
+          "mpg": 23,
+          "usg": 21.801,
+          "ppg": 15.2,
+          "star": false
+        }
+      ],
+      "rotationOut": 1,
+      "starOut": 0,
+      "highUsageOut": 0
+    },
+    {
+      "date": "2026-10-31",
+      "eventId": "401909897",
+      "team": "PHI",
+      "absences": [
+        {
+          "id": "1966",
+          "name": "LeBron James",
+          "pos": "F",
+          "mpg": 33.4,
+          "usg": 23.693,
+          "ppg": 16.4,
+          "star": true
+        },
+        {
+          "id": "3059318",
+          "name": "Joel Embiid",
+          "pos": "C",
+          "mpg": 35,
+          "usg": 27.085,
+          "ppg": 19.2,
+          "star": true
+        }
+      ],
+      "rotationOut": 2,
+      "starOut": 2,
+      "highUsageOut": 1
+    },
+    {
+      "date": "2026-10-31",
+      "eventId": "401909899",
+      "team": "MEM",
+      "absences": [
+        {
+          "id": "4065733",
+          "name": "Ty Jerome",
+          "pos": "G",
+          "mpg": 30,
+          "usg": 31.787,
+          "ppg": 25.8,
+          "star": true
+        }
+      ],
+      "rotationOut": 1,
+      "starOut": 1,
+      "highUsageOut": 1
+    },
+    {
+      "date": "2026-10-31",
+      "eventId": "401909900",
+      "team": "CLE",
+      "absences": [
+        {
+          "id": "4683747",
+          "name": "Jaylon Tyson",
+          "pos": "G",
+          "mpg": 20.8,
+          "usg": 18.784,
+          "ppg": 7.8,
+          "star": false
+        }
+      ],
+      "rotationOut": 1,
+      "starOut": 0,
+      "highUsageOut": 0
+    },
+    {
+      "date": "2026-10-31",
+      "eventId": "401909901",
+      "team": "MIN",
+      "absences": [
+        {
+          "id": "3032976",
+          "name": "Rudy Gobert",
+          "pos": "C",
+          "mpg": 30,
+          "usg": 12.457,
+          "ppg": 7,
+          "star": true
+        }
+      ],
+      "rotationOut": 1,
+      "starOut": 1,
+      "highUsageOut": 0
+    },
+    {
+      "date": "2026-10-31",
+      "eventId": "401909902",
+      "team": "HOU",
+      "absences": [
+        {
+          "id": "2991230",
+          "name": "Fred VanVleet",
+          "pos": "G",
+          "mpg": 30.6,
+          "usg": 18.414,
+          "ppg": 13,
+          "star": true
+        }
+      ],
+      "rotationOut": 1,
+      "starOut": 1,
+      "highUsageOut": 0
+    },
+    {
+      "date": "2026-11-01",
+      "eventId": "401909903",
+      "team": "BOS",
+      "absences": [
+        {
+          "id": "4351852",
+          "name": "Mitchell Robinson",
+          "pos": "C",
+          "mpg": 20,
+          "usg": 11.351,
+          "ppg": 6.6,
+          "star": false
+        }
+      ],
+      "rotationOut": 1,
+      "starOut": 0,
+      "highUsageOut": 0
+    }
+  ]
+}
