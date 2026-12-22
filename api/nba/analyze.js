@@ -12,7 +12,7 @@ import { fetchPlayerAdvanced, fetchTeamContext } from '../_lib/nba/bbrefClient.j
 import { fetchNbaProps } from '../_lib/nba/prizepicks.js';
 import { buildRosterIndex, fetchTeamsMap } from '../_lib/nba/espnRoster.js';
 import { readProfile } from '../_lib/nba/profileStore.js';
-import { logPicks, readGradedHistory } from '../_lib/nba/propLog.js';
+import { logPicks, readGradedHistory, slateLogPicks } from '../_lib/nba/propLog.js';
 import { mergePlayer } from '../_lib/nba/normalizeMerge.js';
 import { projectMinutes } from '../_lib/nba/minutesModel.js';
 import { evaluateSlate, rankBestBets, toCandidates, buildKeyReads } from '../_lib/nba/nbaBestBets.js';
@@ -572,19 +572,11 @@ export default async function handler(req, res) {
       shotZoneIndex, gradedHistory, seasonStart,
     });
 
-    // first-capture: log leaned picks so the nightly grader (api/cron/nba-grade) settles them
-    // from box scores and feeds calibration — best-effort, never blocks the response.
+    // first-capture: log the full analyzed slate (TAKE / LEAN / AVOID) so the nightly
+    // grader can settle every verdict. Calibration still reads TAKE + legacy bet rows
+    // only. Best-effort, never blocks the response.
     try {
-      const nk = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const picks = (out.candidates || []).filter((c) => c.isBet).map((c) => ({
-        pickId: `${date}|${c.playerId != null ? c.playerId : nk(c.player)}|${c.market}|${c.side}`,
-        date, gameId: c.gameId || null, player: c.player, playerId: c.playerId,
-        market: c.market, side: c.side, line: c.line, projection: c.projection,
-        tier: c.tier, regime: c.regime, signalsFired: c.signalsFired || c.signals || [],
-        engineVersion: 'nba-v4',
-        // Board verdict (TAKE / LEAN / AVOID) as shown on Lyrid at first capture.
-        verdict: c.verdict || null,
-      }));
+      const picks = slateLogPicks(out.players || [], date);
       if (picks.length) logPicks(picks).catch((e) => console.warn('[nba prop-log] write failed:', (e && e.message) || e));
     } catch (_) { /* logging never blocks */ }
 

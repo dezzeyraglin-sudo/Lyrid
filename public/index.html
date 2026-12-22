@@ -26564,23 +26564,38 @@ function renderNbaBoard(out) {
   // Base-rate cohort panel (WNBA 2026 carry-forward)
   var brs = out && out.baseRateSummary;
   if (brs && brs.markets && brs.markets.length) {
+    var pct = function (v) { return v != null ? Math.round(v * 100) + '%' : '—'; };
     var rows = brs.markets.map(function (m) {
-      var lift = m.underLift != null ? ((m.underLift >= 0 ? '+' : '') + (m.underLift * 100).toFixed(1) + 'pp') : '—';
-      var edge = m.underHasEdge ? ' <span style="color:var(--cool,#5bbf7a)">EDGE</span>' : '';
-      return '<div style="display:grid;grid-template-columns:72px 1fr 1fr 1fr;gap:8px;font:12px var(--font-mono);padding:4px 0;border-top:0.5px solid var(--border-hairline)">'
+      var uLift = m.underLift != null ? ((m.underLift >= 0 ? '+' : '') + (m.underLift * 100).toFixed(1) + 'pp') : '—';
+      var oLift = m.overLift != null ? ((m.overLift >= 0 ? '+' : '') + (m.overLift * 100).toFixed(1) + 'pp') : '—';
+      var uEdge = m.underHasEdge ? ' <span style="color:var(--cool,#5bbf7a)">EDGE</span>' : '';
+      var oEdge = m.overHasEdge ? ' <span style="color:var(--cool,#5bbf7a)">EDGE</span>' : '';
+      return '<div style="display:grid;grid-template-columns:72px 1fr 1fr;gap:8px;font:12px var(--font-mono);padding:4px 0;border-top:0.5px solid var(--border-hairline)">'
         + '<span style="font-family:var(--font-sans);font-weight:600">' + String(m.market).toUpperCase() + '</span>'
-        + '<span>base U ' + (m.baseUnder != null ? Math.round(m.baseUnder * 100) + '%' : '—') + '</span>'
-        + '<span>tool U ' + (m.toolUnder != null ? Math.round(m.toolUnder * 100) + '%' : '—') + ' n=' + (m.underN || 0) + '</span>'
-        + '<span>lift ' + lift + edge + '</span></div>';
+        + '<span>U tool ' + pct(m.toolUnder) + ' n=' + (m.underN || 0) + ' · base ' + pct(m.baseUnder) + ' · lift ' + uLift + uEdge + '</span>'
+        + '<span>O tool ' + pct(m.toolOver) + ' n=' + (m.overN || 0) + ' · base ' + pct(m.baseOver) + ' · lift ' + oLift + oEdge + '</span></div>';
     }).join('');
+    var demoted = Array.isArray(brs.demotedCohorts) ? brs.demotedCohorts : [];
+    var demotedHtml = demoted.length
+      ? '<div style="margin-top:10px;padding-top:8px;border-top:0.5px solid var(--border-hairline)">'
+        + '<div style="font:600 12px var(--font-sans);color:var(--danger,#e08080);margin-bottom:4px">Held back on this board</div>'
+        + '<div style="font:12px var(--font-sans);color:var(--text-secondary);margin-bottom:6px">These market sides are below the 2-pick breakeven or below the market base rate, so they cannot be TAKE. Cards mark them AVOID.</div>'
+        + demoted.map(function (d) {
+          var key = String(d.key || '').replace('|', ' ');
+          var why = d.reason === 'below_base_rate' ? 'below market base rate' : 'below breakeven';
+          return '<div style="font:12px var(--font-mono);color:var(--text-primary);padding:2px 0">'
+            + key.toUpperCase() + ' · ' + pct(d.rate) + ' on n=' + (d.n || 0) + ' · ' + why + '</div>';
+        }).join('')
+        + '</div>'
+      : '';
     thinBanner += '<div style="background:var(--surface-card);border:0.5px solid var(--border-hairline);border-radius:var(--radius-md);padding:12px 14px;margin-bottom:14px">'
       + '<div style="font:600 13px var(--font-sans);color:var(--text-primary);margin-bottom:4px">Cohort vs market base rate</div>'
       + '<div style="font:12px var(--font-sans);color:var(--text-muted);margin-bottom:8px">'
       + (brs.posture === 'shadow' ? 'Shadow mode — thin graded sample. ' : 'Live rates. ')
-      + 'Edge = tool under rate − market under base rate. Graded ' + (brs.graded || 0)
+      + 'Edge = tool rate − market base rate. Graded ' + (brs.graded || 0)
       + ' · settled ' + (brs.settled || 0)
       + ' · breakeven ' + Math.round((brs.breakeven || 0.577) * 1000) / 10 + '%</div>'
-      + rows
+      + rows + demotedHtml
       + '</div>';
   } else if (brs && brs.posture === 'shadow') {
     thinBanner += '<div style="background:var(--surface-card);border:0.5px solid var(--border-hairline);border-radius:var(--radius-md);padding:10px 14px;margin-bottom:14px;font:13px var(--font-sans);color:var(--text-secondary)">'

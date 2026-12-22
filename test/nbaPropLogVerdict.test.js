@@ -58,22 +58,36 @@ await test('board verdicts from assignVerdict round-trip through normalization',
 
 // ---------- payload shaping ----------
 await test('toLogRow stores the verdict and keeps the legacy columns', () => {
-  const row = P.toLogRow(pick({ verdict: 'lean' }));
+  const row = P.toLogRow(pick({ verdict: 'lean', verdictSide: 'under' }));
   assert.strictEqual(row.verdict, 'LEAN');
   assert.deepStrictEqual(row, {
     pick_id: '2026-12-19|1|points|under', date: '2026-12-19', game_id: 'g1', player: 'A Player', player_id: '1',
     market: 'points', side: 'under', line: 20.5, projection: 17.2, tier: 'PROVISIONAL', regime: 'settled',
-    signals: [], engine_version: 'nba-v4', verdict: 'LEAN',
+    signals: [], engine_version: 'nba-v4', verdict: 'LEAN', verdict_side: 'under',
   });
 });
 await test('toLogRow writes verdict null when unknown, and omits the key in fallback mode', () => {
   assert.strictEqual(P.toLogRow(pick({ verdict: undefined })).verdict, null);
   assert.ok(!('verdict' in P.toLogRow(pick(), { withVerdict: false })));
+  assert.ok(!('verdict_side' in P.toLogRow(pick(), { withVerdictSide: false })));
 });
-await test('analyze.js passes the board verdict into the prop log', () => {
+await test('analyze.js logs the full slate with TAKE / LEAN / AVOID verdicts', () => {
   const src = fs.readFileSync(path.join(__dirname, '../api/nba/analyze.js'), 'utf8');
-  const block = src.slice(src.indexOf('const picks = (out.candidates'), src.indexOf('logPicks(picks)'));
-  assert.match(block, /verdict: c\.verdict \|\| null/);
+  assert.match(src, /slateLogPicks\(out\.players \|\| \[\], date\)/);
+  const picks = P.slateLogPicks([
+    { player: 'A', playerId: 1, market: 'points', side: 'under', line: 20.5, verdict: 'TAKE', verdictSide: 'under' },
+    { player: 'B', playerId: 2, market: 'pra', side: 'over', line: 30.5, verdict: 'LEAN', verdictSide: 'over' },
+    { player: 'C', playerId: 3, market: 'rebounds', side: 'over', line: 8.5, verdict: 'AVOID', verdictSide: 'under' },
+  ], '2026-12-22');
+  assert.deepStrictEqual(picks.map((p) => p.verdict), ['TAKE', 'LEAN', 'AVOID']);
+  assert.strictEqual(picks[2].verdictSide, 'under');
+  assert.strictEqual(picks[2].pickId, '2026-12-22|3|rebounds|over');
+});
+await test('calibration rows are TAKE plus legacy bets, not LEAN or AVOID', () => {
+  assert.strictEqual(P.isBetLogRow({ verdict: 'TAKE' }), true);
+  assert.strictEqual(P.isBetLogRow({ verdict: null }), true);
+  assert.strictEqual(P.isBetLogRow({ verdict: 'LEAN' }), false);
+  assert.strictEqual(P.isBetLogRow({ verdict: 'AVOID' }), false);
 });
 
 // ---------- writes ----------
@@ -85,6 +99,27 @@ await test('logPicks writes verdict on every row of the batch', async () => {
     assert.strictEqual(m.calls.filter((c) => c.method === "POST").length, 1);
     assert.deepStrictEqual(m.calls[0].body.map((r) => r.verdict), ['TAKE', null]);
   } finally { m.restore(); }
+});
+await test('logPicks writes LEAN and AVOID verdicts, not only TAKE', async () => {
+  const m = mockFetch([{ status: 201 }, { status: 200, body: [] }]);
+  try {
+    const n = await P.logPicks([pick({ verdict: 'LEAN' }), pick({ pickId: 'b', verdict: 'AVOID', verdictSide: 'over' })]);
+    assert.strictEqual(n, 2);
+    assert.deepStrictEqual(m.calls[0].body.map((r) => r.verdict), ['LEAN', 'AVOID']);
+    assert.strictEqual(m.calls[0].body[1].verdict_side, 'over');
+  } finally { m.restore(); }
+});
+await test('logPicks falls back to writing without verdict_side when that column is missing', async () => {
+  const missingSide = { status: 400, body: { code: 'PGRST204', message: "Could not find the 'verdict_side' column of 'nba_prop_log' in the schema cache" } };
+  const m = mockFetch([missingSide, { status: 201 }, { status: 200, body: [] }]);
+  const ow = console.warn; console.warn = () => {};
+  try {
+    assert.strictEqual(await P.logPicks([pick()]), 1);
+    const posts = m.calls.filter((c) => c.method === 'POST');
+    assert.ok('verdict_side' in posts[0].body[0]);
+    assert.ok(!('verdict_side' in posts[1].body[0]));
+    assert.strictEqual(posts[1].body[0].verdict, 'TAKE');
+  } finally { m.restore(); console.warn = ow; }
 });
 await test('logPicks falls back to writing without verdict when the column is missing (PGRST204)', async () => {
   const m = mockFetch([MISSING, { status: 201 }]);
@@ -131,14 +166,30 @@ await test('readRowsForDate selects verdict', async () => {
     assert.strictEqual(r.rows[0].verdict, 'TAKE');
   } finally { m.restore(); }
 });
+await test('readRowsForDate falls back to verdict-only columns when verdict_side is missing', async () => {
+  const missingSide = { code: 'PGRST204', message: "Could not find the 'verdict_side' column of 'nba_prop_log' in the schema cache" };
+  const m = mockFetch([{ status: 400, body: missingSide }, { status: 200, body: [{ pick_id: 'a', verdict: 'TAKE', result: 'win' }] }]);
+  try {
+    const r = await P.readRowsForDate('2026-12-19');
+    assert.ok(r.ok && r.verdictAvailable);
+    assert.strictEqual(m.calls.length, 2);
+    assert.match(m.calls[0].url, /verdict_side/);
+    assert.doesNotMatch(m.calls[1].url, /verdict_side/);
+    assert.strictEqual(r.rows[0].verdict, 'TAKE');
+  } finally { m.restore(); }
+});
 await test('readRowsForDate falls back to legacy columns when verdict is missing', async () => {
-  const m = mockFetch([{ status: 400, body: MISSING.body }, { status: 200, body: [{ pick_id: 'a', result: 'win' }] }]);
+  const m = mockFetch([
+    { status: 400, body: MISSING.body },
+    { status: 400, body: MISSING.body },
+    { status: 200, body: [{ pick_id: 'a', result: 'win' }] },
+  ]);
   try {
     const r = await P.readRowsForDate('2026-12-19');
     assert.ok(r.ok);
     assert.strictEqual(r.verdictAvailable, false);
-    assert.strictEqual(m.calls.length, 2);
-    assert.doesNotMatch(m.calls[1].url, /verdict/);
+    assert.strictEqual(m.calls.length, 3);
+    assert.doesNotMatch(m.calls[2].url, /verdict/);
     assert.strictEqual(r.rows[0].verdict, null);
   } finally { m.restore(); }
 });
@@ -166,6 +217,12 @@ await test('migration adds verdict idempotently with a TAKE/LEAN/AVOID check', (
   const sql = fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261219_nba_prop_log_verdict.sql'), 'utf8');
   assert.match(sql, /add column if not exists verdict text/i);
   assert.match(sql, /verdict in \('TAKE', 'LEAN', 'AVOID'\)/);
+  assert.doesNotMatch(sql.replace(/^--.*$/gm, ''), /\b(drop|delete|truncate)\b/i);
+});
+await test('migration adds verdict_side idempotently with an over/under check', () => {
+  const sql = fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261222_nba_prop_log_verdict_side.sql'), 'utf8');
+  assert.match(sql, /add column if not exists verdict_side text/i);
+  assert.match(sql, /verdict_side in \('over', 'under'\)/);
   assert.doesNotMatch(sql.replace(/^--.*$/gm, ''), /\b(drop|delete|truncate)\b/i);
 });
 

@@ -81,7 +81,13 @@ function engineTierOf(row) {
 
 // Same ordering as serverDigest.nbaPlaysFromAnalysis: STRONG before LEAN, then edge desc.
 export function rankTopSignals(rows, limit = DIGEST_MAX_PLAYS) {
-  const list = (Array.isArray(rows) ? rows : []).filter(r => r && String(r.verdict || '').toUpperCase() !== 'AVOID');
+  // Full-slate logging stores LEAN / AVOID next to TAKE. Top-signal fallback stays
+  // on the bet board: TAKE, plus legacy rows logged before verdicts existed.
+  const list = (Array.isArray(rows) ? rows : []).filter((r) => {
+    if (!r) return false;
+    const v = String(r.verdict || '').trim().toUpperCase();
+    return !v || v === 'TAKE';
+  });
   return list.map((r, i) => ({ r, i, tier: engineTierOf(r), edge: approxEdge(r) }))
     .sort((a, b) => {
       const ta = NBA_TIER_RANK[a.tier] ?? 5;

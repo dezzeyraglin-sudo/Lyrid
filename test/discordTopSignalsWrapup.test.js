@@ -129,6 +129,8 @@ test('fallback ranking: digest rule (STRONG first, edge desc), capped at 8, skip
   assert.ok(!top.some(r => ['India Nine', 'Juliet Ten', 'Kilo Eleven'].includes(r.player)));
   const withAvoid = rankTopSignals([...pool, row('Avoid Guy', 'points', 'under', 30.5, 1, 'win', 0, { verdict: 'AVOID' })]);
   assert.ok(!withAvoid.some(r => r.player === 'Avoid Guy'));
+  const withLean = rankTopSignals([...pool, row('Lean Guy', 'points', 'under', 30.5, 1, 'win', 0, { verdict: 'LEAN' })]);
+  assert.ok(!withLean.some(r => r.player === 'Lean Guy'));
 });
 
 test('resolveTopSignals: recorded digest -> exact posted plays only', async () => {

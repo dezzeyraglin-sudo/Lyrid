@@ -1,8 +1,9 @@
 // api/_lib/nba/propLog.js
 // Server-side prop log + grading feed (plan step 4). ADDITIVE to the frontend's manual
 // uploads — calibration reads from whichever has data (server preferred once flowing). Every
-// leaned pick is captured once (pick_id dedupe, never clobbering a graded row); a nightly
-// grader settles them from ESPN box scores; analyze reads the graded rows for calibration.
+// analyzed prop is captured once (pick_id dedupe, never clobbering a graded row), including
+// TAKE / LEAN / AVOID; a nightly grader settles them from ESPN box scores; analyze reads
+// TAKE + legacy bet rows for calibration so research verdicts cannot move the live rates.
 //
 // Table (run once):
 //   create table if not exists nba_prop_log (
@@ -10,6 +11,7 @@
 //     player text, player_id text, market text not null, side text not null, line numeric,
 //     projection numeric, tier text, regime text, signals jsonb, engine_version text,
 //     verdict text,  -- TAKE / LEAN / AVOID at first capture (supabase/migrations/20261219_nba_prop_log_verdict.sql)
+//     verdict_side text,  -- side the verdict applies to (supabase/migrations/20261222_nba_prop_log_verdict_side.sql)
 //     result text, actual numeric,
 //     logged_at timestamptz default now(), graded_at timestamptz);
 //   create index if not exists nba_prop_log_grade on nba_prop_log (date, result);
@@ -32,7 +34,19 @@ export function normalizeVerdict(v) {
 // carries `verdict` (TAKE / LEAN / AVOID or null) so a batch never mixes keys
 // (PostgREST rejects batches whose objects have different keys). Without it, the
 // row is exactly the legacy shape.
-export function toLogRow(p, { withVerdict = true } = {}) {
+export function normalizeSide(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  return s === 'over' || s === 'under' ? s : null;
+}
+
+// TAKE / legacy rows (verdict never stored) are the bet board. LEAN and AVOID are
+// research rows: logged for later audits, excluded from calibration and bet records.
+export function isBetLogRow(r) {
+  const v = normalizeVerdict(r && r.verdict);
+  return v == null || v === 'TAKE';
+}
+
+export function toLogRow(p, { withVerdict = true, withVerdictSide = true } = {}) {
   const row = {
     pick_id: p.pickId, date: p.date, game_id: p.gameId || null,
     player: p.player || null, player_id: p.playerId != null ? String(p.playerId) : null,
@@ -42,8 +56,24 @@ export function toLogRow(p, { withVerdict = true } = {}) {
   };
   if (withVerdict) {
     row.verdict = normalizeVerdict(p.verdict);
+    if (withVerdictSide) row.verdict_side = normalizeSide(p.verdictSide || p.side);
   }
   return row;
+}
+
+// Full analyzed slate -> prop-log picks. pick_id stays date|player|market|engineSide
+// so a later LEAN/AVOID capture cannot duplicate or overwrite an existing TAKE row.
+export function slateLogPicks(rows, date) {
+  const nk = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return (rows || []).filter((c) => c && c.market && c.side && c.line != null).map((c) => ({
+    pickId: `${date}|${c.playerId != null ? c.playerId : nk(c.player)}|${c.market}|${c.side}`,
+    date, gameId: c.gameId || null, player: c.player, playerId: c.playerId,
+    market: c.market, side: c.side, line: c.line, projection: c.projection,
+    tier: c.tier, regime: c.regime, signalsFired: c.signalsFired || c.signals || [],
+    engineVersion: 'nba-v4',
+    verdict: c.verdict || null,
+    verdictSide: c.verdictSide || c.side || null,
+  }));
 }
 
 // True when a PostgREST/Postgres error says the `verdict` column is missing
@@ -54,7 +84,16 @@ export function isMissingVerdictColumn(status, body) {
   try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
   const missing = code === '42703' || code === 'PGRST204'
     || /42703|PGRST204|does not exist|schema cache/i.test(s);
-  return (status === 400 || status === 404) && missing && /verdict/i.test(s);
+  return (status === 400 || status === 404) && missing && /verdict/i.test(s) && !/verdict_side/i.test(s);
+}
+
+export function isMissingVerdictSideColumn(status, body) {
+  const s = String(body || '');
+  let code = null;
+  try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
+  const missing = code === '42703' || code === 'PGRST204'
+    || /42703|PGRST204|does not exist|schema cache/i.test(s);
+  return (status === 400 || status === 404) && missing && /verdict_side/i.test(s);
 }
 
 // True when a PostgREST/Postgres error says a CLV column (latest_line /
@@ -91,19 +130,32 @@ async function postRows(rows) {
 async function updateLatestLines(picks) {
   const ids = picks.map((p) => p.pickId).filter(Boolean);
   if (!ids.length) return { ok: true, updated: 0 };
-  const inList = ids.map((x) => '"' + String(x).replace(/"/g, '') + '"').join(',');
-  const res = await fetch(`${BASE}/rest/v1/${TABLE}?select=pick_id,line,latest_line&pick_id=in.(${encodeURIComponent(inList)})`, { headers: h() });
-  if (!res.ok) return { ok: false, status: res.status, body: await res.text().catch(() => '') };
-  const existing = (await res.json().catch(() => [])) || [];
+  const existing = [];
+  const chunkSize = 40;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const inList = chunk.map((x) => '"' + String(x).replace(/"/g, '') + '"').join(',');
+    const res = await fetch(`${BASE}/rest/v1/${TABLE}?select=pick_id,line,latest_line&pick_id=in.(${encodeURIComponent(inList)})`, { headers: h() });
+    if (!res.ok) return { ok: false, status: res.status, body: await res.text().catch(() => '') };
+    existing.push(...((await res.json().catch(() => [])) || []));
+  }
   const byId = {};
   for (const e of existing) byId[e.pick_id] = e;
-  let updated = 0;
   const now = new Date().toISOString();
+  const pending = [];
   for (const p of picks) {
     const e = byId[p.pickId];
     if (!e || p.line == null) continue;
+    // Rows logged before CLV shipped have latest_line NULL. Backfill even when the
+    // live line still equals the opening line; otherwise latest_line stays empty
+    // unless the line later moves.
+    const latestMissing = e.latest_line == null;
     const cur = e.latest_line != null ? Number(e.latest_line) : (e.line != null ? Number(e.line) : null);
-    if (cur != null && Math.abs(cur - Number(p.line)) < 1e-9) continue;
+    if (!latestMissing && cur != null && Math.abs(cur - Number(p.line)) < 1e-9) continue;
+    pending.push(p);
+  }
+  let updated = 0;
+  for (const p of pending) {
     const pr = await fetch(`${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(p.pickId)}`, {
       method: 'PATCH', headers: { ...h(), Prefer: 'return=minimal' },
       body: JSON.stringify({ latest_line: Number(p.line), line_updated_at: now }),
@@ -125,6 +177,18 @@ export async function logPicks(picks) {
     clvMissing = true;
     rows = picks.map((p) => toLogRow(p));
     r = await postRows(rows);
+  }
+  if (!r.ok && rows.some((x) => 'verdict_side' in x) && isMissingVerdictSideColumn(r.status, r.body)) {
+    console.warn('[nba prop-log] verdict_side column missing on nba_prop_log; writing verdict without verdict_side. '
+      + 'Apply supabase/migrations/20261222_nba_prop_log_verdict_side.sql to save the side each verdict applies to.');
+    rows = picks.map((p) => toLogRow(p, { withVerdictSide: false }));
+    if (!clvMissing) rows = withClv(rows);
+    r = await postRows(rows);
+    if (!r.ok && !clvMissing && isMissingClvColumn(r.status, r.body)) {
+      clvMissing = true;
+      rows = picks.map((p) => toLogRow(p, { withVerdictSide: false }));
+      r = await postRows(rows);
+    }
   }
   if (!r.ok && rows.some((x) => 'verdict' in x) && isMissingVerdictColumn(r.status, r.body)) {
     console.warn('[nba prop-log] verdict column missing on nba_prop_log; writing without verdict. '
@@ -151,21 +215,40 @@ export async function logPicks(picks) {
 export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) {
   if (!logConfigured()) return [];
   const since = new Date(Date.now() - sinceDays * 86400000).toISOString().slice(0, 10);
-  const url = `${BASE}/rest/v1/${TABLE}?select=market,side,regime,signals,result&result=in.(win,loss)&date=gte.${since}&limit=${limit}`;
-  const res = await fetch(url, { headers: h() });
-  if (!res.ok) return [];
-  const rows = await res.json().catch(() => []);
-  return rows.map((r) => ({ market: r.market, side: r.side, regime: r.regime || 'settled', signalsFired: r.signals || [], result: r.result }));
+  const q = (cols) => `${BASE}/rest/v1/${TABLE}?select=${cols}&result=in.(win,loss)&date=gte.${since}`;
+  // line + actual are required for market base rates. verdict lets calibration
+  // ignore LEAN / AVOID research rows once the full slate is logged.
+  const readCols = async (cols) => {
+    const rows = [];
+    const page = 1000;
+    for (let offset = 0; offset < limit; offset += page) {
+      const res = await fetch(`${q(cols)}&limit=${Math.min(page, limit - offset)}&offset=${offset}`, { headers: h() });
+      if (!res.ok) return { ok: false, status: res.status, body: await res.text().catch(() => ''), rows: [] };
+      const batch = await res.json().catch(() => []);
+      if (!Array.isArray(batch)) return { ok: false, status: 500, body: 'bad json', rows: [] };
+      rows.push(...batch);
+      if (batch.length < page) break;
+    }
+    return { ok: true, rows };
+  };
+  let got = await readCols('market,side,regime,signals,result,line,actual,verdict');
+  if (!got.ok && isMissingVerdictColumn(got.status, got.body)) {
+    got = await readCols('market,side,regime,signals,result,line,actual');
+  }
+  if (!got.ok) return [];
+  return got.rows.filter(isBetLogRow).map((r) => ({
+    market: r.market, side: r.side, regime: r.regime || 'settled', signalsFired: r.signals || [],
+    result: r.result, line: r.line != null ? Number(r.line) : null, actual: r.actual != null ? Number(r.actual) : null,
+    verdict: normalizeVerdict(r.verdict),
+  }));
 }
 
 export async function readUngraded(dates) {
   if (!logConfigured()) return [];
-  let url = `${BASE}/rest/v1/${TABLE}?select=pick_id,date,player_id,market,side,line&result=is.null`;
-  if (dates && dates.length) url += `&date=in.(${dates.map(encodeURIComponent).join(',')})`;
-  url += '&limit=8000';
-  const res = await fetch(url, { headers: h() });
-  if (!res.ok) return [];
-  return (await res.json().catch(() => [])) || [];
+  let query = `select=pick_id,date,player_id,market,side,line&result=is.null`;
+  if (dates && dates.length) query += `&date=in.(${dates.map(encodeURIComponent).join(',')})`;
+  const r = await readAll(query);
+  return r.ok ? r.rows : [];
 }
 
 export async function gradeOne(pickId, result, actual) {
@@ -228,7 +311,11 @@ async function readAll(query) {
 export async function readRowsForDate(date) {
   const q = (cols) => `select=${cols}&date=eq.${encodeURIComponent(date)}&order=pick_id.asc`;
   const base = 'pick_id,date,player,player_id,market,side,line,projection,logged_at,result,actual';
-  const r = await readAll(q(base + ',verdict'));
+  const r = await readAll(q(base + ',verdict,verdict_side'));
+  if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {
+    const noSide = await readAll(q(base + ',verdict'));
+    if (noSide.ok) return { ...noSide, verdictAvailable: true, rows: noSide.rows.map((x) => ({ ...x, verdict_side: x.verdict_side || null })) };
+  }
   // Before the verdict migration is applied, read the legacy columns instead.
   if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {
     const legacy = await readAll(q(base));
@@ -262,7 +349,9 @@ export function tallyByVerdict(rows) {
 
 // Settled rows (win/loss/push/void) on or before a date, for the rolling record.
 export async function readSettledThrough(date) {
+  const full = await readAll(`select=date,result,verdict&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
+  if (full.ok || !/prop-log read (400|404)/.test(full.error || '')) return full;
   return readAll(`select=date,result&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
 }
 
-export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, toLogRow };
+export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow };
