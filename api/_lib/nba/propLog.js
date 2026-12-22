@@ -12,6 +12,8 @@
 //     projection numeric, tier text, regime text, signals jsonb, engine_version text,
 //     verdict text,  -- TAKE / LEAN / AVOID at first capture (supabase/migrations/20261219_nba_prop_log_verdict.sql)
 //     verdict_side text,  -- side the verdict applies to (supabase/migrations/20261222_nba_prop_log_verdict_side.sql)
+//     archetype, injury_status, teammates_out, usage_shift, verdict_reason, analysis_context, ...
+//       -- analysis context at first capture (supabase/migrations/20261222_nba_prop_log_analysis_context.sql)
 //     result text, actual numeric,
 //     logged_at timestamptz default now(), graded_at timestamptz);
 //   create index if not exists nba_prop_log_grade on nba_prop_log (date, result);
@@ -46,17 +48,218 @@ export function isBetLogRow(r) {
   return v == null || v === 'TAKE';
 }
 
-export function toLogRow(p, { withVerdict = true, withVerdictSide = true } = {}) {
+export const CONTEXT_COLUMNS = [
+  'archetype', 'archetype_key', 'injury_status', 'designation', 'player_pos',
+  'teammates_out', 'teammates_out_count', 'teammate_out_risk', 'teammate_out_reason',
+  'usage_shift', 'usage_funnel', 'usg_pct',
+  'verdict_reason', 'why_reasons', 'analysis_context',
+];
+
+const asArray = (v) => (Array.isArray(v) ? v : null);
+const asText = (v) => {
+  if (v == null) return null;
+  const s = String(v).trim();
+  return s ? s : null;
+};
+const asNum = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+
+function archetypeOf(p) {
+  const a = p && p.archetype;
+  if (!a) return { label: asText(p && p.archetypeLabel), key: asText(p && p.archetypeKey), raw: null };
+  if (typeof a === 'string') return { label: asText(a), key: asText(p.archetypeKey), raw: { archetype: a } };
+  return {
+    label: asText(a.archetype || a.label),
+    key: asText(a.key || p.archetypeKey),
+    raw: a,
+  };
+}
+
+function injuryStatusOf(p) {
+  if (!p) return null;
+  const listed = asText(p.injuryStatus)
+    || (p.listedOut ? 'Out' : null)
+    || (p.listedDoubtful ? 'Doubtful' : null)
+    || asText(p.designation);
+  if (listed) return listed;
+  // Analyzed rows with no injury listing are Available — the engine's own read.
+  if (p.listedOut === false && p.listedDoubtful === false) return 'Available';
+  if (p.injuryAvailable === true) return 'Available';
+  return null;
+}
+
+function teammatesOutOf(p) {
+  const list = asArray(p && p.teammatesOut);
+  if (!list) return null;
+  return list.filter(Boolean).map((t) => ({
+    name: t.name || null,
+    status: t.status || null,
+    pos: t.pos || null,
+  }));
+}
+
+function whyOf(p) {
+  if (Array.isArray(p && p.why)) return p.why.map(String);
+  if (typeof (p && p.why) === 'string' && p.why) return p.why.split(/\s*·\s*/);
+  return null;
+}
+
+// Usage-shift context the NBA engine already computed. detectUsageFunnel is not
+// on the NBA analyze path, so this stores the minutes-model teammate-out bump,
+// the "teammate out — usage funnel" why, and season rates — never a made-up score.
+export function usageShiftOf(p) {
+  if (!p) return null;
+  const flags = p.minutesFlags || null;
+  const drivers = p.drivers || null;
+  const why = whyOf(p) || [];
+  const teammates = teammatesOutOf(p);
+  const minutesCount = flags && flags.teammatesOut != null ? Number(flags.teammatesOut) : null;
+  const namedCount = teammates ? teammates.length : null;
+  const usageFunnelWhy = why.some((w) => /teammate out\s+[—-]\s+usage funnel/i.test(w));
+  const hasAny = minutesCount != null || namedCount != null || usageFunnelWhy
+    || (drivers && (drivers.usgPct != null || drivers.astPct != null || drivers.trbPct != null))
+    || p.roleUncertain != null;
+  if (!hasAny) return null;
+  return {
+    teammatesOutCount: minutesCount != null ? minutesCount : namedCount,
+    minutesTeammatesOutFlag: minutesCount,
+    namedTeammatesOut: namedCount,
+    usageFunnelWhy,
+    usgPct: drivers ? asNum(drivers.usgPct) : null,
+    astPct: drivers ? asNum(drivers.astPct) : null,
+    trbPct: drivers ? asNum(drivers.trbPct) : null,
+    fg3aRate: drivers ? asNum(drivers.fg3aRate) : null,
+    ftr: drivers ? asNum(drivers.ftr) : null,
+    roleUncertain: p.roleUncertain != null ? !!p.roleUncertain : null,
+    detector: null,
+  };
+}
+
+// Stable tags for the existing `signals` jsonb array. Calibration gradeTier does
+// not gate TAKE / LEAN / AVOID on these; they are stored so misses can be grouped.
+export function deriveSignals(p) {
+  if (!p) return [];
+  if (Array.isArray(p.signalsFired) && p.signalsFired.length) return p.signalsFired.map(String);
+  if (Array.isArray(p.signals) && p.signals.length) return p.signals.map(String);
+  const tags = [];
+  const flags = p.minutesFlags || {};
+  const scheme = p.schemeFlags || p.flags || {};
+  const why = (whyOf(p) || []).join(' | ').toLowerCase();
+  if (flags.reducedMinutes || /projected minutes cut/.test(why)) tags.push('reduced_minutes');
+  const desig = asText(p.designation) || asText(flags.designation);
+  if (desig && desig.toLowerCase() !== 'available') tags.push('designation_' + desig.toLowerCase().replace(/\s+/g, '_'));
+  if (flags.b2b || /back-to-back/.test(why)) tags.push('b2b');
+  if (flags.blowoutRisk >= 0.5 || /blowout starter-pull/.test(why)) tags.push('blowout_starter_pull');
+  if (flags.blowoutGarbageTime || /garbage-time/.test(why)) tags.push('blowout_garbage');
+  if (flags.teammatesOut || /teammate out/.test(why) || (teammatesOutOf(p) || []).length) tags.push('teammate_out');
+  if (p.roleUncertain || flags.roleUncertain || /role uncertain/.test(why)) tags.push('role_uncertain');
+  if (p.listedOut || /^out$/i.test(String(p.injuryStatus || ''))) tags.push('listed_out');
+  if (p.listedDoubtful || /^doubtful$/i.test(String(p.injuryStatus || ''))) tags.push('listed_doubtful');
+  if (p.teammateOutRisk) tags.push('teammate_out_under_guard');
+  if (p.extremeEdgeWarning) tags.push('extreme_edge');
+  if (p.overGuard) tags.push('over_guard');
+  if (p.calibration && p.calibration.demoted) tags.push('calibration_demoted');
+  if (scheme.minutesRisk) tags.push('minutes_risk');
+  if (scheme.returnRisk) tags.push('return_risk');
+  if (scheme.forcedPass) tags.push('forced_pass');
+  if (scheme.foulTrouble) tags.push('foul_trouble');
+  return [...new Set(tags)];
+}
+
+export function analysisContextOf(p) {
+  if (!p) return null;
+  const arch = archetypeOf(p);
+  const teammates = teammatesOutOf(p);
+  const usage = usageShiftOf(p);
+  const why = whyOf(p);
+  const signals = deriveSignals(p);
+  const ctx = {
+    archetype: arch.raw || (arch.label ? { archetype: arch.label, key: arch.key } : null),
+    injury: {
+      status: injuryStatusOf(p),
+      designation: asText(p.designation),
+      listedOut: p.listedOut != null ? !!p.listedOut : null,
+      listedDoubtful: p.listedDoubtful != null ? !!p.listedDoubtful : null,
+      injuryFlag: p.injuryFlag || null,
+    },
+    playerPos: asText(p.pos || p.playerPos),
+    teammatesOut: teammates,
+    teammateOutRisk: p.teammateOutRisk != null ? !!p.teammateOutRisk : null,
+    teammateOutReason: asText(p.teammateOutReason),
+    usageShift: usage,
+    why,
+    signalsFired: signals,
+    schemeFlags: p.schemeFlags || p.flags || null,
+    schemeScore: p.schemeScore != null ? p.schemeScore : null,
+    schemeUnderFactors: p.schemeUnderFactors != null ? p.schemeUnderFactors : null,
+    riskExplanation: asText(p.riskExplanation),
+    guards: {
+      extremeEdgeWarning: p.extremeEdgeWarning != null ? !!p.extremeEdgeWarning : null,
+      extremeEdgeReason: asText(p.extremeEdgeReason),
+      overGuard: p.overGuard != null ? !!p.overGuard : null,
+      overGuardReason: asText(p.overGuardReason),
+      guardVerdict: asText(p.guardVerdict),
+      guardReason: asText(p.guardReason),
+    },
+    verdict: normalizeVerdict(p.verdict),
+    verdictSide: normalizeSide(p.verdictSide || p.side),
+    verdictReason: asText(p.verdictReason),
+    lean: asText(p.lean),
+    isBet: p.isBet != null ? !!p.isBet : null,
+    edge: asNum(p.edge),
+    engineTier: asText(p.engineTier),
+    projMinutes: asNum(p.projMinutes),
+    minutesFlags: p.minutesFlags || null,
+    calibration: p.calibration ? {
+      demoted: !!p.calibration.demoted,
+      demoteReason: p.calibration.demoteReason || null,
+      provisional: p.calibration.provisional != null ? !!p.calibration.provisional : null,
+      liveRate: p.calibration.liveRate != null ? p.calibration.liveRate : null,
+      n: p.calibration.n != null ? p.calibration.n : null,
+    } : null,
+    matchup: p.matchup || null,
+    recentForm: p.recentForm || null,
+  };
+  return ctx;
+}
+
+export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withContext = true } = {}) {
+  const signals = (Array.isArray(p.signalsFired) && p.signalsFired.length)
+    ? p.signalsFired
+    : (Array.isArray(p.signals) && p.signals.length ? p.signals : deriveSignals(p));
   const row = {
     pick_id: p.pickId, date: p.date, game_id: p.gameId || null,
     player: p.player || null, player_id: p.playerId != null ? String(p.playerId) : null,
     market: p.market, side: p.side, line: p.line != null ? p.line : null,
     projection: p.projection != null ? p.projection : null, tier: p.tier || null, regime: p.regime || null,
-    signals: p.signalsFired || [], engine_version: p.engineVersion || null,
+    signals, engine_version: p.engineVersion || null,
   };
   if (withVerdict) {
     row.verdict = normalizeVerdict(p.verdict);
     if (withVerdictSide) row.verdict_side = normalizeSide(p.verdictSide || p.side);
+  }
+  if (withContext) {
+    const arch = archetypeOf(p);
+    const teammates = teammatesOutOf(p);
+    row.archetype = arch.label;
+    row.archetype_key = arch.key;
+    row.injury_status = injuryStatusOf(p);
+    row.designation = asText(p.designation);
+    row.player_pos = asText(p.pos || p.playerPos);
+    const usage = usageShiftOf(p);
+    row.teammates_out = teammates;
+    row.teammates_out_count = usage && usage.teammatesOutCount != null
+      ? usage.teammatesOutCount
+      : (teammates ? teammates.length : null);
+    row.teammate_out_risk = p.teammateOutRisk != null ? !!p.teammateOutRisk : null;
+    row.teammate_out_reason = asText(p.teammateOutReason);
+    row.usage_shift = usage;
+    row.usage_funnel = usage
+      ? !!(usage.usageFunnelWhy || (usage.teammatesOutCount != null && usage.teammatesOutCount > 0))
+      : null;
+    row.usg_pct = usage ? usage.usgPct : (p.drivers ? asNum(p.drivers.usgPct) : null);
+    row.verdict_reason = asText(p.verdictReason);
+    row.why_reasons = whyOf(p);
+    row.analysis_context = analysisContextOf(p);
   }
   return row;
 }
@@ -69,10 +272,44 @@ export function slateLogPicks(rows, date) {
     pickId: `${date}|${c.playerId != null ? c.playerId : nk(c.player)}|${c.market}|${c.side}`,
     date, gameId: c.gameId || null, player: c.player, playerId: c.playerId,
     market: c.market, side: c.side, line: c.line, projection: c.projection,
-    tier: c.tier, regime: c.regime, signalsFired: c.signalsFired || c.signals || [],
+    tier: c.tier, regime: c.regime, signalsFired: (c.signalsFired && c.signalsFired.length) ? c.signalsFired : deriveSignals(c),
     engineVersion: 'nba-v4',
     verdict: c.verdict || null,
     verdictSide: c.verdictSide || c.side || null,
+    verdictReason: c.verdictReason || null,
+    why: c.why || null,
+    archetype: c.archetype || null,
+    injuryStatus: c.injuryStatus || null,
+    injuryAvailable: c.injuryAvailable != null ? !!c.injuryAvailable : null,
+    listedOut: c.listedOut != null ? !!c.listedOut : null,
+    listedDoubtful: c.listedDoubtful != null ? !!c.listedDoubtful : null,
+    designation: c.designation || null,
+    injuryFlag: c.injuryFlag || null,
+    pos: c.pos || null,
+    teammatesOut: c.teammatesOut != null ? c.teammatesOut : null,
+    teammateOutRisk: c.teammateOutRisk != null ? !!c.teammateOutRisk : null,
+    teammateOutReason: c.teammateOutReason || null,
+    minutesFlags: c.minutesFlags || null,
+    projMinutes: c.projMinutes ?? null,
+    drivers: c.drivers || null,
+    roleUncertain: c.roleUncertain != null ? !!c.roleUncertain : null,
+    schemeFlags: c.schemeFlags || c.flags || null,
+    schemeScore: c.schemeScore != null ? c.schemeScore : null,
+    schemeUnderFactors: c.schemeUnderFactors != null ? c.schemeUnderFactors : null,
+    riskExplanation: c.riskExplanation || null,
+    extremeEdgeWarning: c.extremeEdgeWarning != null ? !!c.extremeEdgeWarning : null,
+    extremeEdgeReason: c.extremeEdgeReason || null,
+    overGuard: c.overGuard != null ? !!c.overGuard : null,
+    overGuardReason: c.overGuardReason || null,
+    guardVerdict: c.guardVerdict || null,
+    guardReason: c.guardReason || null,
+    lean: c.lean || null,
+    isBet: c.isBet != null ? !!c.isBet : null,
+    edge: c.edge != null ? c.edge : null,
+    engineTier: c.engineTier || null,
+    calibration: c.calibration || null,
+    matchup: c.matchup || null,
+    recentForm: c.recentForm || null,
   }));
 }
 
@@ -84,7 +321,7 @@ export function isMissingVerdictColumn(status, body) {
   try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
   const missing = code === '42703' || code === 'PGRST204'
     || /42703|PGRST204|does not exist|schema cache/i.test(s);
-  return (status === 400 || status === 404) && missing && /verdict/i.test(s) && !/verdict_side/i.test(s);
+  return (status === 400 || status === 404) && missing && /verdict/i.test(s) && !/verdict_side|verdict_reason/i.test(s);
 }
 
 export function isMissingVerdictSideColumn(status, body) {
@@ -106,6 +343,18 @@ export function isMissingClvColumn(status, body) {
   const missing = code === '42703' || code === 'PGRST204'
     || /42703|PGRST204|does not exist|schema cache/i.test(s);
   return (status === 400 || status === 404) && missing && /latest_line|line_updated_at/i.test(s);
+}
+
+// True when a PostgREST/Postgres error says an analysis-context column is missing
+// (supabase/migrations/20261222_nba_prop_log_analysis_context.sql not applied yet).
+export function isMissingContextColumn(status, body) {
+  const s = String(body || '');
+  let code = null;
+  try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
+  const missing = code === '42703' || code === 'PGRST204'
+    || /42703|PGRST204|does not exist|schema cache/i.test(s);
+  if (!((status === 400 || status === 404) && missing)) return false;
+  return CONTEXT_COLUMNS.some((col) => new RegExp(col, 'i').test(s));
 }
 
 const h = () => ({ apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' });
@@ -169,40 +418,42 @@ async function updateLatestLines(picks) {
 export async function logPicks(picks) {
   if (!logConfigured() || !picks || !picks.length) return 0;
   const nowIso = new Date().toISOString();
-  const withClv = (rows) => rows.map((row, i) => ({ ...row, latest_line: picks[i].line != null ? picks[i].line : null, line_updated_at: nowIso }));
-  let rows = withClv(picks.map((p) => toLogRow(p)));
+  const state = { withContext: true, withClv: true, withVerdict: true, withVerdictSide: true };
+  const build = () => {
+    let rows = picks.map((p) => toLogRow(p, state));
+    if (state.withClv) {
+      rows = rows.map((row, i) => ({ ...row, latest_line: picks[i].line != null ? picks[i].line : null, line_updated_at: nowIso }));
+    }
+    return rows;
+  };
+  let rows = build();
   let r = await postRows(rows);
-  let clvMissing = false;
-  if (!r.ok && isMissingClvColumn(r.status, r.body)) {
-    clvMissing = true;
-    rows = picks.map((p) => toLogRow(p));
-    r = await postRows(rows);
-  }
-  if (!r.ok && rows.some((x) => 'verdict_side' in x) && isMissingVerdictSideColumn(r.status, r.body)) {
-    console.warn('[nba prop-log] verdict_side column missing on nba_prop_log; writing verdict without verdict_side. '
-      + 'Apply supabase/migrations/20261222_nba_prop_log_verdict_side.sql to save the side each verdict applies to.');
-    rows = picks.map((p) => toLogRow(p, { withVerdictSide: false }));
-    if (!clvMissing) rows = withClv(rows);
-    r = await postRows(rows);
-    if (!r.ok && !clvMissing && isMissingClvColumn(r.status, r.body)) {
-      clvMissing = true;
-      rows = picks.map((p) => toLogRow(p, { withVerdictSide: false }));
-      r = await postRows(rows);
+  // Retry by dropping only the missing column group so live logging and grading
+  // keep working before each optional migration is applied.
+  for (let i = 0; i < 8 && !r.ok; i++) {
+    if (state.withContext && isMissingContextColumn(r.status, r.body)) {
+      console.warn('[nba prop-log] analysis context columns missing on nba_prop_log; writing without them. '
+        + 'Apply supabase/migrations/20261222_nba_prop_log_analysis_context.sql to start saving archetype, injury, usage-shift and verdict context.');
+      state.withContext = false;
+    } else if (state.withClv && isMissingClvColumn(r.status, r.body)) {
+      state.withClv = false;
+    } else if (state.withVerdict && state.withVerdictSide && rows.some((x) => 'verdict_side' in x) && isMissingVerdictSideColumn(r.status, r.body)) {
+      console.warn('[nba prop-log] verdict_side column missing on nba_prop_log; writing verdict without verdict_side. '
+        + 'Apply supabase/migrations/20261222_nba_prop_log_verdict_side.sql to save the side each verdict applies to.');
+      state.withVerdictSide = false;
+    } else if (state.withVerdict && rows.some((x) => 'verdict' in x) && isMissingVerdictColumn(r.status, r.body)) {
+      console.warn('[nba prop-log] verdict column missing on nba_prop_log; writing without verdict. '
+        + 'Apply supabase/migrations/20261219_nba_prop_log_verdict.sql to start saving TAKE / LEAN / AVOID.');
+      state.withVerdict = false;
+      state.withVerdictSide = false;
+    } else {
+      break;
     }
-  }
-  if (!r.ok && rows.some((x) => 'verdict' in x) && isMissingVerdictColumn(r.status, r.body)) {
-    console.warn('[nba prop-log] verdict column missing on nba_prop_log; writing without verdict. '
-      + 'Apply supabase/migrations/20261219_nba_prop_log_verdict.sql to start saving TAKE / LEAN / AVOID.');
-    rows = picks.map((p) => toLogRow(p, { withVerdict: false }));
-    if (!clvMissing) rows = withClv(rows);
+    rows = build();
     r = await postRows(rows);
-    if (!r.ok && !clvMissing && isMissingClvColumn(r.status, r.body)) {
-      clvMissing = true;
-      r = await postRows(picks.map((p) => toLogRow(p, { withVerdict: false })));
-    }
   }
   if (!r.ok) throw new Error(`prop-log write ${r.status}: ${r.body}`);
-  if (!clvMissing) {
+  if (state.withClv) {
     try {
       const u = await updateLatestLines(picks);
       if (!u.ok && !isMissingClvColumn(u.status, u.body)) console.warn('[nba prop-log] latest_line update failed:', u.status, u.body);
@@ -354,4 +605,27 @@ export async function readSettledThrough(date) {
   return readAll(`select=date,result&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
 }
 
-export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow };
+// Split graded rows by the stored context columns so later audits can see
+// which archetypes, injury spots, usage shifts, or verdict reasons miss.
+export function groupGradedByContext(rows) {
+  const keys = ['archetype', 'archetype_key', 'injury_status', 'usage_funnel', 'teammate_out_risk', 'verdict_reason', 'market'];
+  const out = {};
+  for (const k of keys) out[k] = {};
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r) continue;
+    const res = String(r.result == null ? '' : r.result).trim().toLowerCase();
+    for (const k of keys) {
+      const label = r[k] == null || r[k] === '' ? 'UNKNOWN' : String(r[k]);
+      const t = out[k][label] || (out[k][label] = { wins: 0, losses: 0, pushes: 0, voids: 0, pending: 0, total: 0 });
+      t.total++;
+      if (res === 'win') t.wins++;
+      else if (res === 'loss') t.losses++;
+      else if (res === 'push') t.pushes++;
+      else if (res === 'void') t.voids++;
+      else t.pending++;
+    }
+  }
+  return out;
+}
+
+export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, groupGradedByContext };

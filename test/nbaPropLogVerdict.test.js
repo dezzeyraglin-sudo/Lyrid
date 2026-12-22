@@ -60,16 +60,26 @@ await test('board verdicts from assignVerdict round-trip through normalization',
 await test('toLogRow stores the verdict and keeps the legacy columns', () => {
   const row = P.toLogRow(pick({ verdict: 'lean', verdictSide: 'under' }));
   assert.strictEqual(row.verdict, 'LEAN');
-  assert.deepStrictEqual(row, {
-    pick_id: '2026-12-19|1|points|under', date: '2026-12-19', game_id: 'g1', player: 'A Player', player_id: '1',
-    market: 'points', side: 'under', line: 20.5, projection: 17.2, tier: 'PROVISIONAL', regime: 'settled',
-    signals: [], engine_version: 'nba-v4', verdict: 'LEAN', verdict_side: 'under',
-  });
+  assert.strictEqual(row.pick_id, '2026-12-19|1|points|under');
+  assert.strictEqual(row.date, '2026-12-19');
+  assert.strictEqual(row.game_id, 'g1');
+  assert.strictEqual(row.player, 'A Player');
+  assert.strictEqual(row.player_id, '1');
+  assert.strictEqual(row.market, 'points');
+  assert.strictEqual(row.side, 'under');
+  assert.strictEqual(row.line, 20.5);
+  assert.strictEqual(row.projection, 17.2);
+  assert.strictEqual(row.tier, 'PROVISIONAL');
+  assert.strictEqual(row.regime, 'settled');
+  assert.deepStrictEqual(row.signals, []);
+  assert.strictEqual(row.engine_version, 'nba-v4');
+  assert.strictEqual(row.verdict_side, 'under');
 });
 await test('toLogRow writes verdict null when unknown, and omits the key in fallback mode', () => {
   assert.strictEqual(P.toLogRow(pick({ verdict: undefined })).verdict, null);
   assert.ok(!('verdict' in P.toLogRow(pick(), { withVerdict: false })));
   assert.ok(!('verdict_side' in P.toLogRow(pick(), { withVerdictSide: false })));
+  assert.ok(!('analysis_context' in P.toLogRow(pick(), { withContext: false })));
 });
 await test('analyze.js logs the full slate with TAKE / LEAN / AVOID verdicts', () => {
   const src = fs.readFileSync(path.join(__dirname, '../api/nba/analyze.js'), 'utf8');
