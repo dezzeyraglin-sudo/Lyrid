@@ -391,7 +391,18 @@ export async function analyzeSlate(io) {
   const metaById = {};
   for (const m of merged) if (m.id) {
     const tm = teammatesOutNames(m.currentTeam, rosterIndex, injuryIdx, m.id);
-    metaById[String(m.id)] = { teammatesOut: tm, pos: m.pos || null, archetype: m.archetype, shotZone: m.shotZone || null, recentForm: m.recentForm || null, oppAdj: m.oppAdj || null, matchup: m.matchup || null, regime: m.regime || null, cardInfo: m.cardInfo || null };
+    metaById[String(m.id)] = {
+      teammatesOut: tm, pos: m.pos || null, archetype: m.archetype, shotZone: m.shotZone || null,
+      recentForm: m.recentForm || null, oppAdj: m.oppAdj || null, matchup: m.matchup || null,
+      regime: m.regime || null, cardInfo: m.cardInfo || null,
+      // Player context the prop log stores; already computed above, not used to retune verdicts.
+      injuryStatus: m.injuryStatus || (m.availability && m.availability.status) || null,
+      injuryAvailable: m.availability && typeof m.availability.available === 'boolean' ? m.availability.available : null,
+      minutesFlags: (m.minutes && m.minutes.flags) || null,
+      projMinutes: m.projMinutes ?? null,
+      drivers: m.drivers || null,
+      roleUncertain: !!(m.flags && m.flags.roleUncertain),
+    };
   }
   const attach = (arr) => (arr || []).map((c) => {
     const meta = c.playerId != null ? metaById[String(c.playerId)] : null;
@@ -402,7 +413,16 @@ export async function analyzeSlate(io) {
     // Always run gradeTier so research props get baseRate/lift context.
     const cg = gradeTier({ market: c.market, side: c.side, regime }, calibration, CONFIGS.NBA);
     const displayTier = engineIsBet ? cg.tier : (cg.demoted ? 'PASS' : (c.tier || 'PASS'));
-    const base = meta ? { ...c, teammatesOut: meta.teammatesOut, pos: meta.pos, archetype: meta.archetype, shotZone: meta.shotZone, recentForm: meta.recentForm, oppAdj: meta.oppAdj, matchup: meta.matchup, cardInfo: meta.cardInfo } : { ...c };
+    const base = meta ? {
+      ...c, teammatesOut: meta.teammatesOut, pos: meta.pos, archetype: meta.archetype, shotZone: meta.shotZone,
+      recentForm: meta.recentForm, oppAdj: meta.oppAdj, matchup: meta.matchup, cardInfo: meta.cardInfo,
+      injuryStatus: c.injuryStatus || meta.injuryStatus || null,
+      injuryAvailable: c.injuryAvailable != null ? !!c.injuryAvailable : (meta.injuryAvailable != null ? !!meta.injuryAvailable : null),
+      minutesFlags: c.minutesFlags || meta.minutesFlags || null,
+      projMinutes: c.projMinutes ?? meta.projMinutes ?? null,
+      drivers: c.drivers || meta.drivers || null,
+      roleUncertain: c.roleUncertain != null ? !!c.roleUncertain : !!meta.roleUncertain,
+    } : { ...c };
     return {
       ...base,
       regime,

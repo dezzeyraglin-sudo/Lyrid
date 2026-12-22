@@ -93,6 +93,13 @@ function rowFromVerdict(mp, market, ln, v) {
     designation: listedOut ? 'out' : listedDoubtful ? 'doubtful' : ((mp.minutes && mp.minutes.flags && mp.minutes.flags.designation) || null),
     lean: v.lean,
     flags: v.schemeFlags || {},
+    // Logging context already known at evaluate time (does not affect isBet / tier).
+    injuryStatus: mp.injuryStatus || (mp.availability && mp.availability.status) || null,
+    injuryAvailable: mp.availability && typeof mp.availability.available === 'boolean' ? mp.availability.available : null,
+    minutesFlags: (mp.minutes && mp.minutes.flags) || null,
+    projMinutes: mp.projMinutes ?? null,
+    drivers: mp.drivers || null,
+    roleUncertain: !!(mp.flags && mp.flags.roleUncertain),
   };
 }
 
@@ -265,6 +272,12 @@ export function toCandidates(ranked, data = {}) {
     listedDoubtful: !!r.listedDoubtful,
     designation: r.designation || null,
     lean: r.lean,
+    injuryStatus: r.injuryStatus || null,
+    injuryAvailable: r.injuryAvailable != null ? !!r.injuryAvailable : null,
+    minutesFlags: r.minutesFlags || null,
+    projMinutes: r.projMinutes ?? null,
+    drivers: r.drivers || null,
+    roleUncertain: !!r.roleUncertain,
     ...data,
   }));
 }
