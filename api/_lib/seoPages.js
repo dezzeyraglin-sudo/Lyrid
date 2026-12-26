@@ -14,7 +14,20 @@ import { MARKET_LABEL, HIT_RATE_MIN_DECIDED } from './freeSampleLog.js';
 
 export const SITE = 'https://lyrid.app';
 export const RESPONSIBLE = '21+ | Bet responsibly.';
-export const CACHE_CONTROL = 'public, s-maxage=300, stale-while-revalidate=600';
+// Browser / social-crawler cache: always revalidate so dated titles and OG tags
+// cannot stick around for days. Vercel CDN TTLs live on the targeted headers.
+export const CACHE_CONTROL = 'public, max-age=0, must-revalidate';
+export const CDN_CACHE_CONTROL = 'public, s-maxage=60, stale-while-revalidate=60';
+export const DAILY_CDN_CACHE_CONTROL = 'public, s-maxage=30, stale-while-revalidate=30';
+
+export function seoCacheHeaders(page) {
+  const cdn = page === 'nba-player-props-today' ? DAILY_CDN_CACHE_CONTROL : CDN_CACHE_CONTROL;
+  return {
+    'Cache-Control': CACHE_CONTROL,
+    'CDN-Cache-Control': cdn,
+    'Vercel-CDN-Cache-Control': cdn,
+  };
+}
 
 export function escapeHtml(v) {
   return String(v == null ? '' : v)
@@ -145,12 +158,11 @@ const CSS = [
 '.seo-strip p{margin:0}',
 '.seo-strip-record{font-family:var(--font-mono);font-size:22px;color:var(--text-primary)}',
 '@media (max-width:640px){',
-'  .seo-header{padding:12px 16px;gap:10px}',
-  '.seo-nav{gap:12px;flex-wrap:nowrap}',
+'  .seo-header{padding:12px 16px;gap:10px;flex-wrap:wrap}',
+  '.seo-nav{gap:10px 12px;flex-wrap:wrap;justify-content:flex-end}',
   '.seo-nav a{font-size:13px;white-space:nowrap}',
   '.seo-nav a.seo-nav-cta{padding:6px 10px}',
 '  .seo-tagline{display:none}',
-'  .seo-nav{gap:14px}',
 '  main.seo-main{padding:24px 16px 36px}',
 '  h1{font-size:30px}',
 '  h2{font-size:21px}',
@@ -201,6 +213,7 @@ function layout({ path, title, description, ogTitle, ogDescription, current, bre
     '  <div class="seo-brand"><a href="/" class="seo-wordmark" aria-label="Lyrid home">Lyrid</a><span class="seo-tagline">A clear signal</span></div>\n' +
     '  <nav class="seo-nav" aria-label="Main">\n' +
     '    <a href="/nba-player-props"' + (current === 'nba' ? ' aria-current="page"' : '') + '>NBA props</a>\n' +
+    '    <a href="/nba-player-props/today"' + (current === 'today' ? ' aria-current="page"' : '') + '>Today\u2019s slate</a>\n' +
     '    <a href="/results"' + (current === 'results' ? ' aria-current="page"' : '') + '>Results</a>\n' +
     '    <a href="/" class="seo-nav-cta">Open the app</a>\n' +
     '  </nav>\n' +
@@ -323,7 +336,7 @@ export function renderNbaPlayerPropsPage({ today = chicagoDate(), todayRows = []
   const structured = {
     '@context': 'https://schema.org',
     '@graph': [
-      webPageLd({ path, title, description }),
+      { ...webPageLd({ path, title, description }), dateModified: today },
       breadcrumbLd(path, 'NBA player props'),
       {
         '@type': 'FAQPage',
@@ -433,14 +446,14 @@ export function renderResultsRecord({ record = null, recentRows = [] } = {}) {
   return html;
 }
 
-export function renderResultsPage({ record = null, recentRows = [] } = {}) {
+export function renderResultsPage({ record = null, recentRows = [], today = chicagoDate() } = {}) {
   const path = '/results';
   const title = 'Verified NBA Player Prop Results & Track Record | Lyrid';
   const description = 'Lyrid\u2019s verified NBA player prop track record: the running win-loss record of daily Free picks, graded from final box scores, with wins and losses shown.';
   const structured = {
     '@context': 'https://schema.org',
     '@graph': [
-      webPageLd({ path, title, description }),
+      { ...webPageLd({ path, title, description }), dateModified: today },
       breadcrumbLd(path, 'Verified results'),
     ],
   };
@@ -698,7 +711,7 @@ export function renderDailySlatePage({
     '<p>The schedule lists every NBA game on today\u2019s slate in Central time. Each day at noon CT, Lyrid saves its Free preview picks and the lines shown at that moment. The next morning at 5:00 AM CT, those picks are graded automatically from official box scores, and wins and losses are both added to the public <a href="/results">results page</a>. Past results describe what happened; they do not predict future outcomes.</p>\n' +
     '</section>\n' +
     '<section aria-labelledby="more-h">\n<h2 id="more-h">Keep exploring</h2>\n' +
-    '<div class="seo-links"><a href="/">Open the Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/results">Verified NBA prop results</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
+    '<div class="seo-links"><a href="/">Open the Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/results">Verified NBA prop results</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +
     '</section>\n';
 
   return layout({

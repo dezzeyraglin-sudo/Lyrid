@@ -54,18 +54,21 @@
       "schedule": "30 12 * * *"
     }
   ],
+  "redirects": [
+    { "source": "/nba-player-props/", "destination": "/nba-player-props", "permanent": true },
+    { "source": "/nba-player-props/today/", "destination": "/nba-player-props/today", "permanent": true },
+    { "source": "/results/", "destination": "/results", "permanent": true },
+    { "source": "/mlb-player-props/", "destination": "/mlb-player-props", "permanent": true },
+    { "source": "/wnba-player-props/", "destination": "/wnba-player-props", "permanent": true }
+  ],
   "rewrites": [
     { "source": "/", "destination": "/index.html" },
+    { "source": "/sitemap.xml", "destination": "/api/sitemap" },
     { "source": "/nba-player-props", "destination": "/api/seo-page?page=nba-player-props" },
-    { "source": "/nba-player-props/", "destination": "/api/seo-page?page=nba-player-props" },
     { "source": "/nba-player-props/today", "destination": "/api/seo-page?page=nba-player-props-today" },
-    { "source": "/nba-player-props/today/", "destination": "/api/seo-page?page=nba-player-props-today" },
     { "source": "/results", "destination": "/api/seo-page?page=results" },
-    { "source": "/results/", "destination": "/api/seo-page?page=results" },
     { "source": "/mlb-player-props", "destination": "/api/seo-page?page=mlb-player-props" },
-    { "source": "/mlb-player-props/", "destination": "/api/seo-page?page=mlb-player-props" },
-    { "source": "/wnba-player-props", "destination": "/api/seo-page?page=wnba-player-props" },
-    { "source": "/wnba-player-props/", "destination": "/api/seo-page?page=wnba-player-props" }
+    { "source": "/wnba-player-props", "destination": "/api/seo-page?page=wnba-player-props" }
   ],
   "headers": [
     {

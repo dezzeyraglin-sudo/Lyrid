@@ -123,20 +123,27 @@ test('public/robots.txt allows /, disallows /api/, and points to the sitemap', (
   const r = read('public/robots.txt');
   assert.match(r, /^User-agent:\s*\*/m);
   assert.match(r, /^Allow:\s*\/\s*$/m);
+  assert.match(r, /^Allow:\s*\/nba-player-props\s*$/m);
+  assert.match(r, /^Allow:\s*\/nba-player-props\/today\s*$/m);
+  assert.match(r, /^Allow:\s*\/results\s*$/m);
   assert.match(r, /^Disallow:\s*\/api\/\s*$/m);
   assert.match(r, /^Sitemap:\s*https:\/\/lyrid\.app\/sitemap\.xml\s*$/m);
 });
 
-test('public/sitemap.xml is well-formed and lists the homepage, /nba-player-props, /nba-player-props/today, /results, /mlb-player-props and /wnba-player-props', () => {
-  const x = read('public/sitemap.xml');
+test('dynamic sitemap is well-formed, lists active NBA URLs first, and lowers off-season priority', async () => {
+  const { renderSitemap } = await import('../api/sitemap.js');
+  const x = renderSitemap(new Date('2026-12-26T06:30:00Z'));
   assert.match(x, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
   assert.match(x, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
   assert.match(x, /<\/urlset>\s*$/);
   assert.equal((x.match(/<url>/g) || []).length, (x.match(/<\/url>/g) || []).length);
   const locs = [...x.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
-  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/nba-player-props/today', 'https://lyrid.app/results', 'https://lyrid.app/mlb-player-props', 'https://lyrid.app/wnba-player-props']);
+  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props/today', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/results', 'https://lyrid.app/mlb-player-props', 'https://lyrid.app/wnba-player-props']);
+  assert.match(x, /<lastmod>2026-12-26<\/lastmod>/);
   assert.match(x, /<changefreq>daily<\/changefreq>/);
   assert.match(x, /<priority>1\.0<\/priority>/);
+  assert.match(x, /<loc>https:\/\/lyrid\.app\/mlb-player-props<\/loc>\s*<lastmod>2026-12-17<\/lastmod>\s*<changefreq>monthly<\/changefreq>\s*<priority>0\.3<\/priority>/);
+  assert.match(x, /<loc>https:\/\/lyrid\.app\/wnba-player-props<\/loc>\s*<lastmod>2026-12-17<\/lastmod>\s*<changefreq>monthly<\/changefreq>\s*<priority>0\.3<\/priority>/);
   const stack = [];
   for (const m of x.matchAll(/<(\/?)([A-Za-z][\w:-]*)[^>]*?(\/?)>/g)) {
     if (m[0].startsWith('<?')) continue;
@@ -145,12 +152,15 @@ test('public/sitemap.xml is well-formed and lists the homepage, /nba-player-prop
     else stack.push(m[2]);
   }
   assert.deepEqual(stack, []);
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'public/sitemap.xml')), false, 'static sitemap would shadow the dynamic rewrite');
 });
 
-test('vercel.json serves robots.txt/sitemap.xml as static files (no catch-all rewrite)', () => {
+test('vercel.json rewrites /sitemap.xml to the dynamic handler and keeps robots.txt static', () => {
   const cfg = JSON.parse(read('vercel.json'));
   assert.equal(cfg.outputDirectory, 'public');
+  const map = Object.fromEntries((cfg.rewrites || []).map((r) => [r.source, r.destination]));
+  assert.equal(map['/sitemap.xml'], '/api/sitemap');
   for (const rw of cfg.rewrites || []) {
-    assert.ok(!/robots|sitemap|\(\.\*\)|\.\*/.test(rw.source), 'rewrite ' + rw.source + ' could swallow robots/sitemap');
+    assert.ok(!/robots|\(\.\*\)|\.\*/.test(rw.source), 'rewrite ' + rw.source + ' could swallow robots or catch-all');
   }
 });
