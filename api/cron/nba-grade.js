@@ -3,7 +3,11 @@
 // automatically (no manual upload needed). Grades every ungraded date before today; a game
 // that isn't final yet is simply retried next run. DNP / missing player on a final game ->
 // 'void' (excluded from win/loss cohorts).
-// Scheduled in vercel.json: { "path": "/api/cron/nba-grade", "schedule": "0 11 * * *" }
+// Scheduled in vercel.json: { "path": "/api/cron/nba-grade", "schedule": "0 8 * * *" }
+// 08:00 UTC is 2:00 AM America/Chicago in CST (3:00 AM in CDT). chicagoDateISO() has
+// already rolled to the new Central calendar day, so date < today targets the slate
+// that just finished. Only STATUS_FINAL boxes are loaded; live / OT games stay pending
+// and are graded on the next daily run, which retries every ungraded past date.
 
 import { fetchSchedule, fetchGameSummary } from '../_lib/nba/espnClient.js';
 import { readUngraded, gradeOne, actualForMarket, gradeSide, logConfigured } from '../_lib/nba/propLog.js';
