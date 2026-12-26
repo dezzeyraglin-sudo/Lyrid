@@ -9,10 +9,13 @@
 //
 //   NBA  -> candidates[] where isBet === true (LEAN+ and not demoted by the
 //           calibration / base-rate guardrail). Ranked STRONG before LEAN,
-//           then by edge. NBA leads the digest.
+//           then by edge. NBA leads the digest and fills up to MAX_PLAYS.
 //   NFL  -> picks[] where featured.ok === true (the board's single "Proven Edge"
 //           rule). NFL tier_candidate tiers are NOT used: graded NFL tiers ran
 //           ~33% and the board itself says only the featured rule is validated.
+//           NFL is omitted from published digests while NFL_PUBLISHED_SIGNALS
+//           is false (api/_lib/digest/publishedSports.js); the NFL board itself
+//           is unchanged. Flip that flag to mix NFL proven-edge plays back in.
 //   MLB / WNBA are out of season in winter and are not generated here.
 //
 // Output plays use the digest shape the embed already renders:
@@ -20,6 +23,7 @@
 // -----------------------------------------------------------------------------
 
 import { FREE_TEASER } from '../access-config.js';
+import { filterPublishedPlays, nflPublishedSignalsEnabled } from './publishedSports.js';
 
 const MAX_PLAYS = 8;
 const BANNED = /\b(guarantee[sd]?|locks?)\b/i;
@@ -162,9 +166,11 @@ export function nflPlaysFromSlate(out) {
  * @param {object} [opts]
  * @param {string} [opts.date] Chicago date YYYY-MM-DD
  * @param {object} [opts.loaders] override endpoint loaders (tests)
+ * @param {boolean} [opts.nflPublished] override NFL_PUBLISHED_SIGNALS (tests)
  */
 export async function buildServerDigest(opts = {}) {
   const date = opts.date || chicagoDate();
+  const includeNfl = nflPublishedSignalsEnabled(opts);
   // Static specifiers so Vercel's bundler traces these endpoints into the cron function.
   const loaders = {
     nba: () => import('../../nba/analyze.js'),
@@ -172,10 +178,11 @@ export async function buildServerDigest(opts = {}) {
     ...(opts.loaders || {}),
   };
   const sports = {};
-  const [nba, nfl] = await Promise.allSettled([
-    runHandler(loaders.nba, date).then(nbaPlaysFromAnalysis),
-    runHandler(loaders.nfl, date).then(nflPlaysFromSlate),
-  ]);
+  const jobs = [runHandler(loaders.nba, date).then(nbaPlaysFromAnalysis)];
+  if (includeNfl) jobs.push(runHandler(loaders.nfl, date).then(nflPlaysFromSlate));
+  const settled = await Promise.allSettled(jobs);
+  const nba = settled[0];
+  const nfl = includeNfl ? settled[1] : null;
 
   let plays = [];
   if (nba.status === 'fulfilled') {
@@ -184,7 +191,9 @@ export async function buildServerDigest(opts = {}) {
   } else {
     sports.nba = { error: String(nba.reason?.message || nba.reason) };
   }
-  if (nfl.status === 'fulfilled') {
+  if (!includeNfl) {
+    sports.nfl = { skipped: 'unpublished', reason: 'NFL published signals are off while the NFL engine is still in testing' };
+  } else if (nfl.status === 'fulfilled') {
     sports.nfl = { plays: nfl.value.plays.length, picks: nfl.value.considered, source: nfl.value.source };
     plays.push(...nfl.value.plays); // NBA leads, NFL proven-edge plays follow
   } else {
@@ -192,7 +201,7 @@ export async function buildServerDigest(opts = {}) {
   }
 
   const seen = new Set();
-  plays = plays.filter(p => {
+  plays = filterPublishedPlays(plays, { nflPublished: includeNfl }).filter(p => {
     const k = `${p.sport}|${p.matchup}|${p.market}|${p.lean}`.toLowerCase();
     if (seen.has(k)) return false;
     seen.add(k); return true;

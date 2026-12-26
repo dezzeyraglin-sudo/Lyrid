@@ -14,6 +14,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { isAdminUser } from './_lib/entitlements.js';
 import { discordIdFromAuthUser } from './_lib/auth.js';
+import { filterPublishedPlays } from './_lib/digest/publishedSports.js';
 
 const ZAP_HOOK              = process.env.ZAPIER_PUBLISH_HOOK;       // Zapier "Catch Hook" URL (Facebook path)
 const DISCORD_WEBHOOK       = process.env.DISCORD_PUBLISH_WEBHOOK;   // Discord channel webhook URL
@@ -56,7 +57,7 @@ function discordEmbed(insight, tier) {
 
 // Build a single multi-play digest embed (one promotional post listing top plays).
 function digestEmbed(plays, dateStr) {
-  const fields = plays.slice(0, 8).map(p => {
+  const fields = filterPublishedPlays(plays).slice(0, 8).map(p => {
     const tier = String(p.tier || '').toLowerCase();
     const hit = (p.confidence != null && p.confidence !== '')
       ? `${p.confidence}%${p.sample_n ? ` (n=${p.sample_n})` : ''}` : '';
@@ -158,7 +159,7 @@ export default async function handler(req, res) {
 
   // --- 1b. DIGEST mode: one curated multi-play promo post (button / daily cron) ---
   if ((req.body || {}).type === 'digest') {
-    const plays = Array.isArray(req.body.plays) ? req.body.plays : [];
+    const plays = filterPublishedPlays(Array.isArray(req.body.plays) ? req.body.plays : []);
     const dateStr = req.body.date || new Date().toISOString().slice(0, 10);
     if (plays.length === 0) {
       return res.status(400).json({ error: 'no_plays' });
