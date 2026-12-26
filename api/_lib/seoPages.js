@@ -374,7 +374,7 @@ export function renderNbaPlayerPropsPage({ today = chicagoDate(), todayRows = []
     '<ol class="seo-steps">' +
     '<li><h3>Daily noon CT snapshot</h3><p>Each day at noon Central, Lyrid saves the Free preview picks and the lines shown at that moment, so the record reflects exactly what Free visitors saw.</p></li>' +
     '<li><h3>Games are played</h3><p>Props settle on official final box-score stats. Picks stay pending until the relevant games are final.</p></li>' +
-    '<li><h3>Automated grading at 5:00 AM CT</h3><p>The next morning, saved Free picks are graded automatically as wins, losses, pushes or voids, and the results are added to the public record.</p></li>' +
+    '<li><h3>Automated grading at 2:00 AM CT</h3><p>The next morning, saved Free picks are graded automatically as wins, losses, pushes or voids, and the results are added to the public record.</p></li>' +
     '<li><h3>Transparent track record</h3><p>Wins and losses are both listed on the <a href="/results">results page</a>. A hit rate is only shown once at least ' + HIT_RATE_MIN_DECIDED + ' picks have been decided.</p></li>' +
     '</ol>\n</section>\n' +
     '<section class="seo-faq" aria-labelledby="faq-h">\n<h2 id="faq-h">NBA player props FAQ</h2>\n' +
@@ -408,7 +408,7 @@ export function renderResultsRecord({ record = null, recentRows = [] } = {}) {
     .map(normalizePick);
 
   if (!totalGraded && !settledRows.length) {
-    return '<div class="seo-state" id="record-state" data-state="empty"><strong>Tracking live \u2014 first daily noon CT snapshot grades at 5:00 AM CT.</strong> No Free picks have been graded yet. Once grading begins, this page will list the running win-loss record and every graded Free pick, wins and losses alike.</div>';
+    return '<div class="seo-state" id="record-state" data-state="empty"><strong>Tracking live \u2014 first daily noon CT snapshot grades at 2:00 AM CT.</strong> No Free picks have been graded yet. Once grading begins, this page will list the running win-loss record and every graded Free pick, wins and losses alike.</div>';
   }
 
   const wl = wins + '-' + losses + (pushes ? '-' + pushes : '');
@@ -468,7 +468,7 @@ export function renderResultsPage({ record = null, recentRows = [], today = chic
     '<section aria-labelledby="verify-h">\n<h2 id="verify-h">How results are verified</h2>\n' +
     '<ol class="seo-steps">' +
     '<li><h3>Saved at noon CT</h3><p>The daily Free preview (the top Free NBA picks) is saved once at the noon Central snapshot, including the player, market, side and line shown at that time.</p></li>' +
-    '<li><h3>Graded from final box scores</h3><p>At 5:00 AM CT the next morning, an automated job grades each saved pick against official box-score stats, using the saved line and side. A pick that lands exactly on the line is a push; a player who did not play is a void.</p></li>' +
+    '<li><h3>Graded from final box scores</h3><p>At 2:00 AM CT the next morning, an automated job grades each saved pick against official box-score stats, using the saved line and side. A pick that lands exactly on the line is a push; a player who did not play is a void.</p></li>' +
     '<li><h3>Wins and losses both count</h3><p>Every graded Free pick is added to the record. Losses are shown alongside wins, and voids are excluded from the win-loss totals.</p></li>' +
     '<li><h3>Hit rate only with a real sample</h3><p>A hit-rate percentage is displayed only after at least ' + HIT_RATE_MIN_DECIDED + ' decided picks (wins plus losses), so early results are not overstated.</p></li>' +
     '</ol>\n</section>\n' +
@@ -618,7 +618,7 @@ export function renderResultsTeaser({ record = null } = {}) {
   if ((!rec.ok || rec.available === false) && !totalGraded) state = 'unavailable';
   if (!state && !totalGraded) {
     state = 'empty';
-    body = '<p><strong style="color:var(--text-primary);font-weight:500">Tracking live.</strong> The first graded Free picks will appear on the results page after the daily 5:00 AM CT grading.</p>';
+    body = '<p><strong style="color:var(--text-primary);font-weight:500">Tracking live.</strong> The first graded Free picks will appear on the results page after the daily 2:00 AM CT grading.</p>';
   } else if (!state) {
     state = showPct ? 'hit-rate' : 'small-sample';
     const wl = wins + '-' + losses + (pushes ? '-' + pushes : '');
@@ -708,7 +708,7 @@ export function renderDailySlatePage({
     renderResultsTeaser({ record }) +
     '\n</section>\n' +
     '<section aria-labelledby="daily-h">\n<h2 id="daily-h">How this daily page works</h2>\n' +
-    '<p>The schedule lists every NBA game on today\u2019s slate in Central time. Each day at noon CT, Lyrid saves its Free preview picks and the lines shown at that moment. The next morning at 5:00 AM CT, those picks are graded automatically from official box scores, and wins and losses are both added to the public <a href="/results">results page</a>. Past results describe what happened; they do not predict future outcomes.</p>\n' +
+    '<p>The schedule lists every NBA game on today\u2019s slate in Central time. Each day at noon CT, Lyrid saves its Free preview picks and the lines shown at that moment. The next morning at 2:00 AM CT, those picks are graded automatically from official box scores, and wins and losses are both added to the public <a href="/results">results page</a>. Past results describe what happened; they do not predict future outcomes.</p>\n' +
     '</section>\n' +
     '<section aria-labelledby="more-h">\n<h2 id="more-h">Keep exploring</h2>\n' +
     '<div class="seo-links"><a href="/">Open the Lyrid app</a><a href="/nba-player-props">NBA player props</a><a href="/results">Verified NBA prop results</a><a href="/mlb-player-props">MLB player props</a><a href="/wnba-player-props">WNBA player props</a><a href="https://x.com/LyridAnalytics" rel="noopener">Daily picks on X</a></div>\n' +

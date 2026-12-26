@@ -6,7 +6,7 @@
 // The exact posted plays come from discord_digest_posts (written by
 // api/cron/post-digest.js); when that record is missing the top signals are
 // recomputed from nba_prop_log with the digest's ranking and labelled.
-// Full-board grading (nba_prop_log, settled by api/cron/nba-grade at 11:00 UTC)
+// Full-board grading (nba_prop_log, settled by api/cron/nba-grade at 08:00 UTC)
 // is untouched, and the full-board record stays in this cron's JSON / logs.
 //
 // Timing: scheduled in vercel.json at 11:30 and 12:30 UTC. It posts when the

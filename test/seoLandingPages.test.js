@@ -216,7 +216,7 @@ function rowsFor(results) {
 test('/results with 0 graded rows shows the honest "Tracking live" state and full verification copy', () => {
   const html = renderResultsPage({ record: summarizeFreeSampleRows([]), recentRows: [] });
   assert.match(html, /id="record-state" data-state="empty"/);
-  assert.ok(visibleText(html).includes('Tracking live — first daily noon CT snapshot grades at 5:00 AM CT.'));
+  assert.ok(visibleText(html).includes('Tracking live — first daily noon CT snapshot grades at 2:00 AM CT.'));
   const text = visibleText(html);
   assert.ok(text.includes('How results are verified'));
   assert.ok(text.includes('Saved at noon CT'));
