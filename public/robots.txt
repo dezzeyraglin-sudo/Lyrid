@@ -1,5 +1,8 @@
 User-agent: *
 Allow: /
+Allow: /nba-player-props
+Allow: /nba-player-props/today
+Allow: /results
 Disallow: /api/
 
 Sitemap: https://lyrid.app/sitemap.xml

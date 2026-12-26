@@ -12,6 +12,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import handler, { resolvePage, renderSeoPage } from '../api/seo-page.js';
+import sitemapHandler, { renderSitemap } from '../api/sitemap.js';
+import { CACHE_CONTROL, CDN_CACHE_CONTROL, DAILY_CDN_CACHE_CONTROL } from '../api/_lib/seoPages.js';
 import { fetchNbaSlateForDate, SLATE_TIMEOUT_MS } from '../api/_lib/nbaSlateSeo.js';
 import {
   renderNbaPlayerPropsPage,
@@ -258,13 +260,20 @@ test('/results at 29 decided picks still hides %, at 30 it shows % plus wins and
 
 // ---- handler ---------------------------------------------------------------
 
+function assertSeoCache(res, page) {
+  assert.equal(res.headers['cache-control'], CACHE_CONTROL, page);
+  assert.equal(res.headers['cdn-cache-control'], page === 'nba-player-props-today' ? DAILY_CDN_CACHE_CONTROL : CDN_CACHE_CONTROL, page);
+  assert.equal(res.headers['vercel-cdn-cache-control'], page === 'nba-player-props-today' ? DAILY_CDN_CACHE_CONTROL : CDN_CACHE_CONTROL, page);
+  assert.equal(res.headers['x-robots-tag'], 'index, follow', page);
+}
+
 test('handler serves both pages as 200 text/html with edge caching', async () => {
   for (const page of ['nba-player-props', 'results']) {
     const res = mockRes();
     await handler({ method: 'GET', query: { page }, url: '/api/seo-page?page=' + page }, res);
     assert.equal(res.statusCode, 200, page);
     assert.equal(res.headers['content-type'], 'text/html; charset=utf-8', page);
-    assert.equal(res.headers['cache-control'], 'public, s-maxage=300, stale-while-revalidate=600', page);
+    assertSeoCache(res, page);
     assert.match(res.body, /^<!DOCTYPE html>/);
   }
   const head = mockRes();
@@ -320,34 +329,36 @@ test('chicagoDate uses America/Chicago', () => {
 // ---- sitemap, routing, links, parity --------------------------------------
 
 test('sitemap.xml lists /, /nba-player-props, /nba-player-props/today, /results, /mlb-player-props and /wnba-player-props', () => {
-  const locs = [...read('public/sitemap.xml').matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
-  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/nba-player-props/today', 'https://lyrid.app/results', 'https://lyrid.app/mlb-player-props', 'https://lyrid.app/wnba-player-props']);
+  const locs = [...renderSitemap(new Date('2026-12-26T18:00:00Z')).matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
+  assert.deepEqual(locs, ['https://lyrid.app/', 'https://lyrid.app/nba-player-props/today', 'https://lyrid.app/nba-player-props', 'https://lyrid.app/results', 'https://lyrid.app/mlb-player-props', 'https://lyrid.app/wnba-player-props']);
 });
 
-test('vercel.json routes the ten SEO paths to api/seo-page without touching existing routes', () => {
+test('vercel.json routes the SEO paths to api/seo-page without touching existing routes', () => {
   const cfg = JSON.parse(read('vercel.json'));
   assert.equal(cfg.outputDirectory, 'public');
   const map = Object.fromEntries((cfg.rewrites || []).map((r) => [r.source, r.destination]));
   assert.equal(map['/'], '/index.html');
+  assert.equal(map['/sitemap.xml'], '/api/sitemap');
   assert.equal(map['/nba-player-props'], '/api/seo-page?page=nba-player-props');
-  assert.equal(map['/nba-player-props/'], '/api/seo-page?page=nba-player-props');
   assert.equal(map['/results'], '/api/seo-page?page=results');
-  assert.equal(map['/results/'], '/api/seo-page?page=results');
   assert.equal(map['/nba-player-props/today'], '/api/seo-page?page=nba-player-props-today');
-  assert.equal(map['/nba-player-props/today/'], '/api/seo-page?page=nba-player-props-today');
   for (const s of ['/mlb-player-props', '/wnba-player-props']) {
     assert.equal(map[s], '/api/seo-page?page=' + s.slice(1));
-    assert.equal(map[s + '/'], '/api/seo-page?page=' + s.slice(1));
   }
-  assert.equal(cfg.rewrites.length, 11, 'no extra/catch-all rewrites');
+  assert.equal(cfg.rewrites.length, 7, 'no extra/catch-all rewrites');
   for (const rw of cfg.rewrites) {
-    assert.ok(!/robots|sitemap|google|\(\.\*\)|\.\*|^\/api/.test(rw.source), 'rewrite ' + rw.source + ' could swallow static files or API routes');
+    assert.ok(!/robots|google|\(\.\*\)|\.\*|^\/api/.test(rw.source), 'rewrite ' + rw.source + ' could swallow static files or API routes');
+  }
+  const redirects = Object.fromEntries((cfg.redirects || []).map((r) => [r.source, r.destination]));
+  for (const s of ['/nba-player-props', '/nba-player-props/today', '/results', '/mlb-player-props', '/wnba-player-props']) {
+    assert.equal(redirects[s + '/'], s, 'trailing slash should 308 to ' + s);
   }
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'api/seo-page.js')));
-  for (const f of ['public/robots.txt', 'public/sitemap.xml', 'public/google104f3a1f5a61a4b9.html', 'public/index.html', 'public/lyrid-tokens.css']) {
+  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'api/sitemap.js')));
+  for (const f of ['public/robots.txt', 'public/google104f3a1f5a61a4b9.html', 'public/index.html', 'public/lyrid-tokens.css']) {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, f)), f + ' missing');
   }
-  assert.ok(!cfg.redirects, 'no redirects added');
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'public/sitemap.xml')), false);
 });
 
 test('robots.txt still allows the landing pages (only /api/ disallowed)', () => {
@@ -361,6 +372,10 @@ test('homepage links to both landing pages and index copies stay identical', () 
   assert.ok(pub.includes('href="/nba-player-props"'));
   assert.ok(pub.includes('href="/results"'));
   assert.ok(pub.includes('href="/nba-player-props/today"'));
+  const crawl = pub.indexOf('class="lyrid-seo-crawl"');
+  const footer = pub.indexOf('class="lyrid-seo-links"');
+  assert.ok(crawl > 0 && crawl < footer, 'crawlable NBA nav should appear near the top, before the footer');
+  assert.ok(pub.slice(crawl, crawl + 500).includes('href="/nba-player-props/today"'));
   assert.ok(fs.readFileSync(path.join(REPO_ROOT, 'public/index.html')).equals(fs.readFileSync(path.join(REPO_ROOT, 'index.html'))));
 });
 
@@ -509,7 +524,7 @@ test('daily handler: 200 text/html with edge caching, even when every data sourc
   await handler({ method: 'GET', query: { page: 'nba-player-props-today' }, url: '/api/seo-page?page=nba-player-props-today' }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.headers['content-type'], 'text/html; charset=utf-8');
-  assert.equal(res.headers['cache-control'], 'public, s-maxage=300, stale-while-revalidate=600');
+  assertSeoCache(res, 'nba-player-props-today');
   assert.match(res.body, /^<!DOCTYPE html>/);
 
   const boom = async () => { throw new Error('upstream down'); };
@@ -717,7 +732,7 @@ test('Phase 4: handler serves seasonal pages as 200 text/html with edge caching,
     await handler({ method: 'GET', query: { page: p.page }, url: '/api/seo-page?page=' + p.page }, res);
     assert.equal(res.statusCode, 200, p.name);
     assert.equal(res.headers['content-type'], 'text/html; charset=utf-8', p.name);
-    assert.equal(res.headers['cache-control'], 'public, s-maxage=300, stale-while-revalidate=600', p.name);
+    assertSeoCache(res, p.page);
     assert.match(res.body, /^<!DOCTYPE html>/);
     assert.ok(titleOf(res.body).includes(p.sport.toUpperCase() + ' Player Props'), titleOf(res.body));
   }
@@ -764,4 +779,41 @@ test('Phase 4: internal links to /mlb-player-props and /wnba-player-props across
     assert.ok(read(f).includes('href="/wnba-player-props"'), f);
   }
   assert.ok(fs.readFileSync(path.join(REPO_ROOT, 'public/index.html')).equals(fs.readFileSync(path.join(REPO_ROOT, 'index.html'))));
+});
+
+test('daily page title, description, OG and Twitter tags follow the injected Central date', async () => {
+  const dec19 = await renderSeoPage('nba-player-props-today', {
+    now: new Date('2026-12-19T20:00:00Z'),
+    fetchNbaSlateForDate: async () => ({ ok: true, games: [] }),
+    readFreeSampleDetailsForDate: async () => ({ ok: true, rows: [] }),
+    readFreeSampleRecord: async () => null,
+  });
+  const dec26 = await renderSeoPage('nba-player-props-today', {
+    now: new Date('2026-12-26T18:00:00Z'),
+    fetchNbaSlateForDate: async () => ({ ok: true, games: [] }),
+    readFreeSampleDetailsForDate: async () => ({ ok: true, rows: [] }),
+    readFreeSampleRecord: async () => null,
+  });
+  assertDailyHead(dec19, 'Dec 19, 2026');
+  assertDailyHead(dec26, 'Dec 26, 2026');
+  assert.equal(one(dec26, 'property', 'og:title'), 'NBA Player Props Today (Dec 26, 2026) \u2014 Live Slate & Free Picks');
+  assert.equal(one(dec26, 'name', 'twitter:title'), one(dec26, 'property', 'og:title'));
+  assert.equal(one(dec26, 'property', 'og:description'), one(dec26, 'name', 'description'));
+  assert.equal(one(dec26, 'name', 'twitter:description'), one(dec26, 'name', 'description'));
+  assert.ok(one(dec26, 'name', 'description').includes('Dec 26, 2026'));
+  assert.ok(!one(dec26, 'property', 'og:title').includes('Dec 19, 2026'));
+  assert.match(dec26, /<a href="\/nba-player-props\/today" aria-current="page">Today\u2019s slate<\/a>/);
+  assert.match(dec26, /\.seo-nav\{gap:10px 12px;flex-wrap:wrap/);
+});
+
+test('sitemap handler serves current Chicago lastmod with short CDN caching', async () => {
+  const res = mockRes();
+  await sitemapHandler({ method: 'GET' }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['content-type'], 'application/xml; charset=utf-8');
+  assert.equal(res.headers['cache-control'], CACHE_CONTROL);
+  assert.equal(res.headers['cdn-cache-control'], CDN_CACHE_CONTROL);
+  assert.match(res.body, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
+  const xml = renderSitemap(new Date('2026-12-20T05:30:00Z')); // 11:30 PM CT Dec 19
+  assert.match(xml, /<loc>https:\/\/lyrid\.app\/nba-player-props\/today<\/loc>\s*<lastmod>2026-12-19<\/lastmod>/);
 });

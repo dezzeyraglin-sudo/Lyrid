@@ -150,6 +150,19 @@
     min-width:0;
     flex:0 1 auto;
   }
+  .lyrid-seo-crawl{
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px 16px;
+    justify-content:center;
+    align-items:center;
+    padding:10px 24px;
+    border-bottom:0.5px solid var(--border-hairline);
+    background:var(--surface-card);
+    font:13px var(--font-sans);
+  }
+  .lyrid-seo-crawl a{color:var(--text-secondary);text-decoration:none}
+  .lyrid-seo-crawl a:hover{color:var(--text-primary)}
   .lyrid-wordmark{
     font-family:var(--font-serif);
     font-size:24px;
@@ -3735,6 +3748,13 @@
     </div>
   </div>
 </header>
+
+<!-- Crawlable NBA links near the top of the homepage HTML (header tabs are buttons). -->
+<nav class="lyrid-seo-crawl" aria-label="NBA pages">
+  <a href="/nba-player-props">NBA player props</a>
+  <a href="/nba-player-props/today">Today’s NBA slate</a>
+  <a href="/results">Verified results</a>
+</nav>
 
 <div class="lyrid-wrap">
 

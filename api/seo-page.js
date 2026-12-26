@@ -1,14 +1,17 @@
 // api/seo-page.js
 //
 // Server-rendered SEO landing pages (Phase 2 + Phase 3 + Phase 4), reached through vercel.json rewrites:
-//   /nba-player-props, /nba-player-props/        -> /api/seo-page?page=nba-player-props
-//   /results, /results/                          -> /api/seo-page?page=results
-//   /nba-player-props/today, /nba-player-props/today/ -> /api/seo-page?page=nba-player-props-today
-//   /mlb-player-props, /mlb-player-props/      -> /api/seo-page?page=mlb-player-props
-//   /wnba-player-props, /wnba-player-props/    -> /api/seo-page?page=wnba-player-props
+//   /nba-player-props        -> /api/seo-page?page=nba-player-props
+//   /results                 -> /api/seo-page?page=results
+//   /nba-player-props/today  -> /api/seo-page?page=nba-player-props-today
+//   /mlb-player-props        -> /api/seo-page?page=mlb-player-props
+//   /wnba-player-props       -> /api/seo-page?page=wnba-player-props
+// Trailing-slash variants 308 to the canonical path in vercel.json.
 //
 // Returns full HTML on first response so Googlebot and visitors see real content
-// and live Free-sample data without JavaScript. Cached at the edge for 5 minutes.
+// and live Free-sample data without JavaScript. Browsers and social crawlers
+// revalidate every request; the Vercel CDN caches briefly (30s on the daily
+// slate page, 60s elsewhere) so dated titles and OG tags cannot go stale by days.
 // Always returns 200 HTML: if the data read fails, the page shows a clean
 // pending/unavailable state instead of an error.
 
@@ -19,7 +22,7 @@ import {
   renderMlbPlayerPropsPage,
   renderWnbaPlayerPropsPage,
   chicagoDate,
-  CACHE_CONTROL,
+  seoCacheHeaders,
 } from './_lib/seoPages.js';
 import {
   readFreeSampleRecord,
@@ -154,7 +157,9 @@ export default async function handler(req, res) {
   }
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', CACHE_CONTROL);
+  const cache = seoCacheHeaders(page);
+  for (const [key, value] of Object.entries(cache)) res.setHeader(key, value);
+  res.setHeader('X-Robots-Tag', 'index, follow');
   if (req.method === 'HEAD') return res.status(200).end();
   return res.status(200).send(html);
 }
