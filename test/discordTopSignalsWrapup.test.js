@@ -138,12 +138,14 @@ test('resolveTopSignals: recorded digest -> exact posted plays only', async () =
     digestPlay('Juliet Ten', 'Rebounds', 'UNDER 7.5'),
     digestPlay('Alpha One', 'Points', 'UNDER 20.5'),
     digestPlay('NFL Guy', 'Rushing Yards', 'OVER 60.5', 'NFL'),
+    digestPlay('WNBA Guard', 'Points', 'OVER 18.5', 'WNBA'),
   ];
   const top = await resolveTopSignals({ date: D, rows: BOARD, readDigest: async () => ({ status: 'recorded', plays }) });
   assert.equal(top.mode, 'posted');
   assert.deepEqual(top.signals.map(s => s.player), ['Juliet Ten', 'Alpha One']);
   assert.deepEqual(top.signals.map(s => s.result), ['loss', 'win']);
   assert.equal(top.otherSports.length, 1);
+  assert.equal(top.otherSports[0].sport, 'WNBA');
 });
 
 test('resolveTopSignals: no record / table missing -> recomputed, labelled, max 8, never the full board', async () => {

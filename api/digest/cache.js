@@ -9,6 +9,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { isAdminUser } from '../_lib/entitlements.js';
 import { discordIdFromAuthUser } from '../_lib/auth.js';
+import { filterPublishedPlays } from '../_lib/digest/publishedSports.js';
 
 const FOUNDER_USER_ID      = process.env.FOUNDER_USER_ID;
 const SUPABASE_URL         = process.env.SUPABASE_URL;
@@ -33,7 +34,7 @@ export default async function handler(req, res) {
 
   const body = req.body || {};
   const date = body.date;
-  const plays = Array.isArray(body.plays) ? body.plays : [];
+  const plays = filterPublishedPlays(Array.isArray(body.plays) ? body.plays : []);
   if (!date || plays.length === 0) return res.status(400).json({ error: 'missing_date_or_plays' });
 
   const { error } = await supabase

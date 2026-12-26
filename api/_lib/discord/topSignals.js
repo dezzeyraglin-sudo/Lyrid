@@ -5,8 +5,9 @@
 //
 // Top signals = the plays in the noon Discord "Lyrid — Today's Top Signals"
 // digest (api/cron/post-digest.js): up to DIGEST_MAX_PLAYS (8) plays, NBA
-// isBet candidates ranked STRONG before LEAN then by edge, NFL proven-edge
-// plays after them, as rendered by digestEmbed() (first 8).
+// isBet candidates ranked STRONG before LEAN then by edge, as rendered by
+// digestEmbed() (first 8). NFL proven-edge plays are omitted from published
+// digests while NFL_PUBLISHED_SIGNALS is false.
 //
 // 1. Exact: post-digest records the plays it posted in discord_digest_posts
 //    (supabase/migrations/20261219_discord_digest_posts.sql). The wrap-up reads
@@ -20,6 +21,7 @@
 // -----------------------------------------------------------------------------
 
 import { gradeSide } from '../nba/propLog.js';
+import { isPublishedSport } from '../digest/publishedSports.js';
 
 export const DIGEST_MAX_PLAYS = 8;   // digestEmbed: plays.slice(0, 8); serverDigest MAX_PLAYS
 export const DIGEST_TABLE = 'discord_digest_posts';
@@ -228,7 +230,7 @@ export async function resolveTopSignals({ date, rows, readDigest = readDigestPos
     for (const p of plays) {
       const sig = parseDigestPlay(p);
       if (sig) signals.push(gradeSignal(sig, all));
-      else otherSports.push(p);
+      else if (isPublishedSport(p && p.sport)) otherSports.push(p);
     }
     return { mode: 'posted', reason: null, signals, otherSports, digestSource: rec.source || null };
   }

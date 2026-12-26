@@ -7,7 +7,8 @@
 //      founder's browser writes it while the app is open). Used as before.
 //   2. Otherwise the server builds the digest itself (api/_lib/digest/
 //      serverDigest.js) from the same NBA / NFL endpoints the boards use, so
-//      the post goes out even when nobody opens lyrid.app.
+//      the post goes out even when nobody opens lyrid.app. NFL is omitted
+//      from published plays while NFL_PUBLISHED_SIGNALS is false.
 //   If neither has qualifying plays, nothing is posted (no junk posts).
 //
 // Timing: scheduled in vercel.json at 17:00 and 18:00 UTC. It posts when the
@@ -24,6 +25,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 import { buildServerDigest } from '../_lib/digest/serverDigest.js';
+import { filterPublishedPlays } from '../_lib/digest/publishedSports.js';
 import { lockFreeSamples } from '../_lib/freeSampleLog.js';
 import { recordDigestPost } from '../_lib/discord/topSignals.js';
 
@@ -48,7 +50,7 @@ function log(event, data = {}) {
 }
 
 export function digestEmbed(plays, dateStr) {
-  const fields = plays.slice(0, 8).map(p => {
+  const fields = filterPublishedPlays(plays).slice(0, 8).map(p => {
     const tier = String(p.tier || '').toLowerCase();
     const hit = (p.confidence != null && p.confidence !== '')
       ? `${p.confidence}%${p.sample_n ? ` (n=${p.sample_n})` : ''}` : '';
@@ -100,7 +102,7 @@ export function chicagoNow(now = new Date()) {
 }
 
 function sanitizeCached(plays) {
-  return (Array.isArray(plays) ? plays : []).filter(p => p && p.matchup && p.lean &&
+  return filterPublishedPlays(plays).filter(p => p && p.matchup && p.lean &&
     !BANNED.test([p.lean, p.matchup, p.tier, p.market].filter(Boolean).join(' ')));
 }
 
@@ -138,6 +140,9 @@ export default async function handler(req, res) {
     } else if (data) {
       plays = sanitizeCached(data.plays);
       if (plays.length) source = 'cached';
+      else if (Array.isArray(data.plays) && data.plays.length) {
+        log('digest_cache_unpublished_only', { date, cached: data.plays.length });
+      }
     }
   }
 
@@ -146,7 +151,7 @@ export default async function handler(req, res) {
   if (!plays.length) {
     try {
       generated = await buildServerDigest({ date });
-      plays = generated.plays;
+      plays = filterPublishedPlays(generated.plays);
       if (plays.length) source = 'generated';
     } catch (e) {
       generated = { error: String(e?.message || e), sports: {} };
