@@ -435,13 +435,81 @@ export function isMissingContextColumn(status, body) {
 const h = () => ({ apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' });
 export function logConfigured() { return !!(BASE && KEY); }
 
+// Full-slate inserts are large (analysis_context on every TAKE / LEAN / AVOID row).
+// Chunk so one POST stays well under typical gateway body limits, and retry
+// transient transport failures. Production writes were dying with Node's
+// "fetch failed" after long analyzes; a retry opens a fresh connection.
+export const WRITE_CHUNK = 80;
+const WRITE_ATTEMPTS = 3;
+const TRANSIENT_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+export function writeErrorMessage(err) {
+  const msg = String((err && err.message) || err || 'unknown');
+  const cause = err && err.cause;
+  if (!cause) return msg;
+  const causeBits = [cause.code, cause.message].filter(Boolean).join(' ');
+  return causeBits && !msg.includes(causeBits) ? `${msg} (${causeBits})` : msg;
+}
+
+export function isTransientWriteFailure(errOrStatus) {
+  if (typeof errOrStatus === 'number') return TRANSIENT_STATUS.has(errOrStatus);
+  const err = errOrStatus;
+  const text = [
+    err && err.name,
+    err && err.message,
+    err && err.code,
+    err && err.cause && err.cause.name,
+    err && err.cause && err.cause.code,
+    err && err.cause && err.cause.message,
+  ].filter(Boolean).join(' ');
+  return /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR|socket|network|other side closed/i.test(text);
+}
+
+async function sleep(ms) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Retry GET/POST/PATCH when the transport drops or PostgREST returns a transient
+// status. Schema / 4xx errors are returned immediately so column fallbacks still work.
+async function supabaseFetch(url, init, { attempts = WRITE_ATTEMPTS } = {}) {
+  let lastErr = null;
+  let lastRes = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url, init);
+      if (res.ok || !TRANSIENT_STATUS.has(res.status) || i === attempts - 1) return res;
+      await res.text().catch(() => '');
+      lastRes = res;
+    } catch (e) {
+      lastErr = e;
+      if (!isTransientWriteFailure(e) || i === attempts - 1) {
+        const wrapped = new Error(writeErrorMessage(e));
+        wrapped.cause = e;
+        throw wrapped;
+      }
+    }
+    await sleep(80 * (i + 1));
+  }
+  if (lastRes) return lastRes;
+  throw lastErr;
+}
+
 // first-capture: insert, IGNORE duplicates so a re-run never overwrites a graded row.
 async function postRows(rows) {
-  const res = await fetch(`${BASE}/rest/v1/${TABLE}?on_conflict=pick_id`, {
+  const res = await supabaseFetch(`${BASE}/rest/v1/${TABLE}?on_conflict=pick_id`, {
     method: 'POST', headers: { ...h(), Prefer: 'resolution=ignore-duplicates,return=minimal' }, body: JSON.stringify(rows),
   });
   const body = res.ok ? '' : await res.text().catch(() => '');
   return { ok: res.ok, status: res.status, body };
+}
+
+async function postRowsChunked(rows) {
+  let last = { ok: true, status: 201, body: '' };
+  for (let i = 0; i < rows.length; i += WRITE_CHUNK) {
+    last = await postRows(rows.slice(i, i + WRITE_CHUNK));
+    if (!last.ok) return last;
+  }
+  return last;
 }
 
 // Writes `verdict` when the column exists. If the migration hasn't been applied
@@ -459,7 +527,7 @@ async function updateLatestLines(picks) {
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize);
     const inList = chunk.map((x) => '"' + String(x).replace(/"/g, '') + '"').join(',');
-    const res = await fetch(`${BASE}/rest/v1/${TABLE}?select=pick_id,line,latest_line&pick_id=in.(${encodeURIComponent(inList)})`, { headers: h() });
+    const res = await supabaseFetch(`${BASE}/rest/v1/${TABLE}?select=pick_id,line,latest_line&pick_id=in.(${encodeURIComponent(inList)})`, { headers: h() });
     if (!res.ok) return { ok: false, status: res.status, body: await res.text().catch(() => '') };
     existing.push(...((await res.json().catch(() => [])) || []));
   }
@@ -480,7 +548,7 @@ async function updateLatestLines(picks) {
   }
   let updated = 0;
   for (const p of pending) {
-    const pr = await fetch(`${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(p.pickId)}`, {
+    const pr = await supabaseFetch(`${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(p.pickId)}`, {
       method: 'PATCH', headers: { ...h(), Prefer: 'return=minimal' },
       body: JSON.stringify({ latest_line: Number(p.line), line_updated_at: now }),
     });
@@ -502,7 +570,7 @@ export async function logPicks(picks) {
     return rows;
   };
   let rows = build();
-  let r = await postRows(rows);
+  let r = await postRowsChunked(rows);
   // Retry by dropping only the missing column group so live logging and grading
   // keep working before each optional migration is applied.
   for (let i = 0; i < 8 && !r.ok; i++) {
@@ -525,14 +593,14 @@ export async function logPicks(picks) {
       break;
     }
     rows = build();
-    r = await postRows(rows);
+    r = await postRowsChunked(rows);
   }
   if (!r.ok) throw new Error(`prop-log write ${r.status}: ${r.body}`);
   if (state.withClv) {
     try {
       const u = await updateLatestLines(picks);
       if (!u.ok && !isMissingClvColumn(u.status, u.body)) console.warn('[nba prop-log] latest_line update failed:', u.status, u.body);
-    } catch (e) { console.warn('[nba prop-log] latest_line update error:', (e && e.message) || e); }
+    } catch (e) { console.warn('[nba prop-log] latest_line update error:', writeErrorMessage(e)); }
   }
   return rows.length;
 }

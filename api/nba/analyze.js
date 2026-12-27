@@ -640,11 +640,20 @@ export default async function handler(req, res) {
 
     // first-capture: log the full analyzed slate (TAKE / LEAN / AVOID) so the nightly
     // grader can settle every verdict. Calibration still reads TAKE + legacy bet rows
-    // only. Best-effort, never blocks the response.
+    // only. Await the write so a serverless freeze after the response cannot drop it.
+    // Logging still never fails the board: a write error is warned and the analysis returns.
     try {
       const picks = slateLogPicks(out.players || [], date);
-      if (picks.length) logPicks(picks).catch((e) => console.warn('[nba prop-log] write failed:', (e && e.message) || e));
-    } catch (_) { /* logging never blocks */ }
+      if (picks.length) {
+        const logged = await logPicks(picks);
+        console.log('[nba prop-log] wrote', logged, 'rows for', date);
+      }
+    } catch (e) {
+      const detail = (e && e.cause && (e.cause.code || e.cause.message))
+        ? `${(e && e.message) || e} (${e.cause.code || e.cause.message})`
+        : ((e && e.message) || e);
+      console.warn('[nba prop-log] write failed:', detail);
+    }
 
     res.status(200).json({ ...out, profileSource, calibrationFeed: serverGraded.length ? 'server-log' : (postGraded.length ? 'manual-upload' : 'none') });
   } catch (e) {
