@@ -30,6 +30,7 @@ import { normalizeNbaTeam, sameNbaTeam, getByNbaTeam } from '../_lib/nba/teamAbb
 import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { applyAccuracyGuards, dedupeBestPerPlayer } from '../_lib/nba/accuracyGuards.js';
 import { buildNbaFunnelTeam, detectNbaUsageFunnel, attachNbaUsageFunnel, ratesFromGameLog } from '../_lib/nba/usageFunnel.js';
+import { pregameRoleSnapshot, fetchConfirmedStarters } from '../_lib/nba/roleLog.js';
 
 // America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
 export function todayISO(now = new Date()) { return chicagoDateISO(now); }
@@ -272,6 +273,7 @@ export async function analyzeSlate(io) {
     date = todayISO(), season, props, schedule, rosterIndex, injuryIdx,
     bbrefAdv, bbrefTeams, fetchGameLog, shotZoneIndex = null,
     gradedHistory = null, seasonStart = null, isPlayoffs = false,
+    confirmedStarters = null,
   } = io;
 
   const byTeam = gamesByTeam(schedule);
@@ -332,6 +334,21 @@ export async function analyzeSlate(io) {
     m.seasonMpg = shadowRates.mpg;
     m.seasonPpg = shadowRates.ppg;
     m.usgPct = adv?.usgPct ?? m.drivers?.usgPct ?? null;
+    // Shadow role snapshot for the prop log. Logging only — minutes and verdicts stay unchanged.
+    try {
+      const confirmed = confirmedStarters && m.id != null ? confirmedStarters[String(m.id)] : undefined;
+      m.rolePregame = pregameRoleSnapshot({
+        gameLog,
+        tipoff: game.date || null,
+        slateDate: date,
+        gs: adv?.gs ?? null,
+        g: adv?.g ?? null,
+        seasonMpg: m.seasonMpg,
+        projMinutes: m.projMinutes ?? null,
+        confirmedStarter: confirmed === true || confirmed === false ? confirmed : null,
+        confirmedSource: confirmed === true || confirmed === false ? 'espn_lineup' : null,
+      });
+    } catch (_) { m.rolePregame = null; }
 
     // --- opponent-defense adjustment on the shot profile (modest, capped) ---
     if (m.matchup && m.shotProfile) {
@@ -423,6 +440,7 @@ export async function analyzeSlate(io) {
       projMinutes: m.projMinutes ?? null,
       drivers: m.drivers || null,
       roleUncertain: !!(m.flags && m.flags.roleUncertain),
+      rolePregame: m.rolePregame || null,
     };
   }
   const attach = (arr) => (arr || []).map((c) => {
@@ -443,6 +461,7 @@ export async function analyzeSlate(io) {
       projMinutes: c.projMinutes ?? meta.projMinutes ?? null,
       drivers: c.drivers || meta.drivers || null,
       roleUncertain: c.roleUncertain != null ? !!c.roleUncertain : !!meta.roleUncertain,
+      rolePregame: c.rolePregame || meta.rolePregame || null,
     } : { ...c };
     return {
       ...base,
@@ -606,11 +625,17 @@ export default async function handler(req, res) {
     const gradedHistory = serverGraded.length ? serverGraded : (postGraded.length ? postGraded : null);
     const seasonStart = process.env.NBA_SEASON_START || null;
 
+    // Confirmed lineups are optional. ESPN leaves every starter flag false until
+    // five starters are posted; a failed fetch leaves confirmed role unknown.
+    let confirmedStarters = {};
+    try { confirmedStarters = await fetchConfirmedStarters(schedule); }
+    catch (e) { console.warn('[nba role-log] confirmed lineup fetch failed:', (e && e.message) || e); }
+
     const out = await analyzeSlate({
       date, season, props, schedule, rosterIndex, injuryIdx,
       bbrefAdv: advPack.byKey, bbrefTeams,
       fetchGameLog: espn.fetchPlayerGameLog,
-      shotZoneIndex, gradedHistory, seasonStart,
+      shotZoneIndex, gradedHistory, seasonStart, confirmedStarters,
     });
 
     // first-capture: log the full analyzed slate (TAKE / LEAN / AVOID) so the nightly

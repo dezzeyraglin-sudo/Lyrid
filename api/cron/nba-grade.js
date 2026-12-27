@@ -10,7 +10,7 @@
 // and are graded on the next daily run, which retries every ungraded past date.
 
 import { fetchSchedule, fetchGameSummary } from '../_lib/nba/espnClient.js';
-import { readUngraded, gradeOne, actualForMarket, gradeSide, logConfigured } from '../_lib/nba/propLog.js';
+import { readUngraded, gradeOne, gradeRoleContext, actualForMarket, gradeSide, logConfigured } from '../_lib/nba/propLog.js';
 import { normNbaName } from '../nba/results.js';
 import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { readUngradedFreeSamples, gradeFreeSamplesForDate } from '../_lib/freeSampleLog.js';
@@ -64,6 +64,10 @@ export default async function handler(req, res) {
           }
         } catch { /* skip */ }
       }
+      const recordRole = async (pick, boxPlayer) => {
+        try { await gradeRoleContext(pick.pick_id, pick.analysis_context ?? null, boxPlayer); }
+        catch (re) { console.warn('[nba-grade] role logging failed:', (re && re.message) || re); }
+      };
       for (const p of (byDate[date] || [])) {
         // Match by ESPN player id, falling back to the normalized name.
         const bp = (p.player_id != null && boxById[String(p.player_id)]) || (p.player && boxByName[normNbaName(p.player)]) || null;
@@ -72,14 +76,20 @@ export default async function handler(req, res) {
           // appeared -> void; otherwise retry next run.
           if (allFinal && boxesLoaded === finals.length && Object.keys(boxById).length > 0) {
             await gradeOne(p.pick_id, 'void', null); voided++;
+            await recordRole(p, null);
           } else pending++;
           continue;
         }
         const actual = actualForMarket(p.market, bp);
-        if (bp.dnp || actual == null) { await gradeOne(p.pick_id, 'void', actual); voided++; continue; }
+        if (bp.dnp || actual == null) {
+          await gradeOne(p.pick_id, 'void', actual); voided++;
+          await recordRole(p, bp);
+          continue;
+        }
         const result = gradeSide(p.side, actual, p.line != null ? Number(p.line) : null);
         if (!result) { pending++; continue; }
         await gradeOne(p.pick_id, result, actual); graded++;
+        await recordRole(p, bp);
       }
       if ((freeByDate[date] || []).length) {
         try {

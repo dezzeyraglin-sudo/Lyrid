@@ -14,11 +14,20 @@
 //     verdict_side text,  -- side the verdict applies to (supabase/migrations/20261222_nba_prop_log_verdict_side.sql)
 //     archetype, injury_status, teammates_out, usage_shift, verdict_reason, analysis_context, ...
 //       -- analysis context at first capture (supabase/migrations/20261222_nba_prop_log_analysis_context.sql)
+//       -- analysis_context.role.pregame is the shadow starter/minutes snapshot;
+//          analysis_context.role.postgame is written by the 2 AM CT grader.
 //     result text, actual numeric,
 //     logged_at timestamptz default now(), graded_at timestamptz);
 //   create index if not exists nba_prop_log_grade on nba_prop_log (date, result);
 //
 // Env: SUPABASE_URL + SUPABASE_SERVICE_KEY (or SUPABASE_SERVICE_ROLE_KEY).
+
+import {
+  pregameRoleSnapshot,
+  postgameRoleFacts,
+  mergeRolePostgame,
+  projMinutesFromContext,
+} from './roleLog.js';
 
 const BASE = process.env.SUPABASE_URL || null;
 const KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || null;
@@ -248,8 +257,38 @@ export function analysisContextOf(p) {
     } : null,
     matchup: p.matchup || null,
     recentForm: p.recentForm || null,
+    role: {
+      pregame: (() => { try { return rolePregameOf(p); } catch (_) { return null; } })(),
+      postgame: null,
+    },
   };
   return ctx;
+}
+
+// Pregame starter/minutes snapshot. Prefer the analyze-time object; otherwise
+// rebuild from whatever history the pick already carries. Never invent bench.
+export function rolePregameOf(p) {
+  if (!p) return null;
+  if (p.rolePregame && typeof p.rolePregame === 'object') return p.rolePregame;
+  const hasAny = p.projMinutes != null || p.gs != null || p.g != null
+    || p.seasonMpg != null || p.confirmedStarter != null
+    || (Array.isArray(p.gameLog) && p.gameLog.length);
+  if (!hasAny) return null;
+  try {
+    return pregameRoleSnapshot({
+      gameLog: p.gameLog || [],
+      tipoff: p.tipoff || null,
+      slateDate: p.date || null,
+      gs: p.gs,
+      g: p.g,
+      seasonMpg: p.seasonMpg,
+      projMinutes: p.projMinutes,
+      confirmedStarter: p.confirmedStarter,
+      confirmedSource: p.confirmedStarter == null ? null : (p.confirmedSource || 'espn_lineup'),
+    });
+  } catch (_) {
+    return null;
+  }
 }
 
 export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withContext = true } = {}) {
@@ -339,6 +378,13 @@ export function slateLogPicks(rows, date) {
     calibration: c.calibration || null,
     matchup: c.matchup || null,
     recentForm: c.recentForm || null,
+    rolePregame: c.rolePregame || null,
+    confirmedStarter: c.confirmedStarter != null ? c.confirmedStarter : null,
+    confirmedSource: c.confirmedSource || null,
+    gs: c.gs ?? null,
+    g: c.g ?? null,
+    seasonMpg: c.seasonMpg ?? null,
+    tipoff: c.tipoff || null,
   }));
 }
 
@@ -525,8 +571,11 @@ export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) 
 
 export async function readUngraded(dates) {
   if (!logConfigured()) return [];
-  let query = `select=pick_id,date,player_id,market,side,line&result=is.null`;
-  if (dates && dates.length) query += `&date=in.(${dates.map(encodeURIComponent).join(',')})`;
+  const dateFilter = (dates && dates.length) ? `&date=in.(${dates.map(encodeURIComponent).join(',')})` : '';
+  const withCtx = await readAll(`select=pick_id,date,player_id,market,side,line,analysis_context&result=is.null${dateFilter}`);
+  if (withCtx.ok) return withCtx.rows;
+  // analysis_context may be missing on older schemas; grading still proceeds.
+  let query = `select=pick_id,date,player_id,market,side,line&result=is.null${dateFilter}`;
   const r = await readAll(query);
   return r.ok ? r.rows : [];
 }
@@ -538,6 +587,38 @@ export async function gradeOne(pickId, result, actual) {
     body: JSON.stringify({ result, actual: actual != null ? actual : null, graded_at: new Date().toISOString() }),
   });
   return res.ok;
+}
+
+// Best-effort postgame role write. Never throws: a logging miss must not
+// undo or block the result grade. Pregame snapshot is preserved.
+export async function gradeRoleContext(pickId, analysisContext, boxPlayer) {
+  if (!logConfigured() || !pickId) return false;
+  try {
+    let ctx = analysisContext;
+    if (ctx === undefined) {
+      const res = await fetch(`${BASE}/rest/v1/${TABLE}?select=analysis_context&pick_id=eq.${encodeURIComponent(pickId)}`, { headers: h() });
+      if (!res.ok) return false;
+      const rows = await res.json().catch(() => []);
+      ctx = Array.isArray(rows) && rows[0] ? rows[0].analysis_context : null;
+    }
+    const postgame = postgameRoleFacts(boxPlayer, projMinutesFromContext(ctx));
+    const merged = mergeRolePostgame(ctx, postgame);
+    const patch = await fetch(`${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(pickId)}`, {
+      method: 'PATCH', headers: { ...h(), Prefer: 'return=minimal' },
+      body: JSON.stringify({ analysis_context: merged }),
+    });
+    if (!patch.ok) {
+      const body = await patch.text().catch(() => '');
+      if (!isMissingContextColumn(patch.status, body)) {
+        console.warn('[nba prop-log] role postgame write failed:', patch.status, body);
+      }
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.warn('[nba prop-log] role postgame write error:', (e && e.message) || e);
+    return false;
+  }
 }
 
 // settled stat for a market from a box-score player row
@@ -657,4 +738,4 @@ export function groupGradedByContext(rows) {
   return out;
 }
 
-export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, groupGradedByContext };
+export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext };
