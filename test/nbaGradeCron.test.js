@@ -79,6 +79,8 @@ function espnSummary(playerId, name, pts) {
           keys: ['minutes', 'points', 'rebounds', 'assists'],
           athletes: [{
             athlete: { id: String(playerId), displayName: name },
+            starter: true,
+            didNotPlay: false,
             stats: ['34', String(pts), '5', '4'],
           }],
         }],
@@ -105,6 +107,7 @@ function installFetch() {
       return jsonRes(picks.filter((p) => p.result == null).map((p) => ({
         pick_id: p.pick_id, date: p.date, player_id: p.player_id,
         market: p.market, side: p.side, line: p.line,
+        analysis_context: p.analysis_context ?? null,
       })));
     }
     if (u.includes('/rest/v1/nba_prop_log') && method === 'PATCH') {
@@ -112,10 +115,11 @@ function installFetch() {
       const body = JSON.parse(init.body || '{}');
       patches.push({ pick_id: id, ...body });
       const row = picks.find((p) => p.pick_id === id);
-      if (row && row.result == null) {
+      if (row && row.result == null && body.result) {
         row.result = body.result;
         row.actual = body.actual;
       }
+      if (row && body.analysis_context) row.analysis_context = body.analysis_context;
       return jsonRes({}, 204);
     }
     if (u.includes('/rest/v1/free_sample_log') && method === 'GET') {
@@ -167,8 +171,10 @@ after(() => {
 
 beforeEach(() => {
   picks = [
-    { pick_id: 'y-final', date: '2026-12-25', player_id: '101', market: 'points', side: 'over', line: 19.5, result: null },
-    { pick_id: 'y-live', date: '2026-12-25', player_id: '202', market: 'points', side: 'under', line: 20.5, result: null },
+    { pick_id: 'y-final', date: '2026-12-25', player_id: '101', market: 'points', side: 'over', line: 19.5, result: null,
+      analysis_context: { projMinutes: 32, role: { pregame: { shadow: true, projMinutes: 32, confirmed: { starter: null, role: null } }, postgame: null } } },
+    { pick_id: 'y-live', date: '2026-12-25', player_id: '202', market: 'points', side: 'under', line: 20.5, result: null,
+      analysis_context: { projMinutes: 28, role: { pregame: { shadow: true, projMinutes: 28, confirmed: { starter: null, role: null } }, postgame: null } } },
     { pick_id: 'today', date: '2026-12-26', player_id: '303', market: 'points', side: 'over', line: 10.5, result: null },
   ];
   freeRows = [
@@ -217,10 +223,18 @@ test('2 AM CT grades yesterday\'s final games and leaves live/OT picks pending',
   assert.equal(res.body.freeSamples.pending, 1);
   assert.equal(res.body.freeSamples.graded, 0);
 
-  const graded = patches.filter((p) => p.pick_id === 'y-final');
+  const graded = patches.filter((p) => p.pick_id === 'y-final' && p.result);
   assert.equal(graded.length, 1);
   assert.equal(graded[0].result, 'win');
   assert.equal(graded[0].actual, 22);
+
+  const rolePatch = patches.find((p) => p.pick_id === 'y-final' && p.analysis_context);
+  assert.ok(rolePatch, 'grader writes postgame role facts');
+  assert.equal(rolePatch.analysis_context.role.pregame.projMinutes, 32);
+  assert.equal(rolePatch.analysis_context.role.pregame.confirmed.starter, null);
+  assert.equal(rolePatch.analysis_context.role.postgame.started, true);
+  assert.equal(rolePatch.analysis_context.role.postgame.minutes, 34);
+  assert.equal(rolePatch.analysis_context.role.postgame.minutesDelta, 2);
 
   assert.equal(picks.find((p) => p.pick_id === 'y-live').result, null);
   assert.equal(picks.find((p) => p.pick_id === 'today').result, null);
@@ -249,10 +263,40 @@ test('unfinished games are graded cleanly on the next run once they are final', 
   assert.equal(second.body.voided, 0);
   assert.equal(picks.find((p) => p.pick_id === 'y-live').result, 'win');
   assert.equal(picks.find((p) => p.pick_id === 'y-live').actual, 18);
+  assert.equal(picks.find((p) => p.pick_id === 'y-live').analysis_context.role.pregame.projMinutes, 28);
+  assert.equal(picks.find((p) => p.pick_id === 'y-live').analysis_context.role.postgame.minutes, 34);
   assert.equal(freeRows[0].result, 'win');
   assert.ok(summaryCalls.includes(LIVE_EVENT));
   // Dec 26 is now yesterday, but that slate is still scheduled, so the pick
   // stays pending instead of being voided.
   assert.equal(picks.find((p) => p.pick_id === 'today').result, null);
   assert.ok(second.body.pending >= 1);
+});
+
+test('role logging failure does not block result grading', async () => {
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = String(init.method || 'GET').toUpperCase();
+    if (u.includes('/rest/v1/nba_prop_log') && method === 'PATCH') {
+      const body = JSON.parse(init.body || '{}');
+      if (body.analysis_context) return jsonRes({ error: 'fetch failed' }, 500);
+    }
+    return orig(url, init);
+  };
+  const warns = [];
+  const ow = console.warn;
+  console.warn = (...a) => warns.push(a.join(' '));
+  try {
+    const res = mockRes();
+    await gradeHandler({ headers: {}, query: {} }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.graded, 1);
+    assert.equal(picks.find((p) => p.pick_id === 'y-final').result, 'win');
+    assert.equal(picks.find((p) => p.pick_id === 'y-final').actual, 22);
+    assert.ok(warns.some((w) => /role postgame write failed/.test(w)));
+  } finally {
+    globalThis.fetch = orig;
+    console.warn = ow;
+  }
 });
