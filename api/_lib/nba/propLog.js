@@ -637,24 +637,92 @@ export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) 
   }));
 }
 
+// Columns the nightly grader needs. `player` is the name fallback when player_id
+// misses the box (readUngraded used to omit it, so that fallback never ran).
+const UNGRADED_COLUMNS = 'pick_id,date,player,player_id,market,side,line,analysis_context';
+const UNGRADED_COLUMNS_NO_CONTEXT = 'pick_id,date,player,player_id,market,side,line';
+// pick_id is the primary key. Offset pages are not stable without this order:
+// PostgREST's default 1000-row cap would skip or repeat rows, and a retry of a
+// large slate could leave the same props ungraded.
+const UNGRADED_ORDER = 'order=pick_id.asc';
+
 export async function readUngraded(dates) {
   if (!logConfigured()) return [];
   const dateFilter = (dates && dates.length) ? `&date=in.(${dates.map(encodeURIComponent).join(',')})` : '';
-  const withCtx = await readAll(`select=pick_id,date,player_id,market,side,line,analysis_context&result=is.null${dateFilter}`);
+  const withCtx = await readAll(`select=${UNGRADED_COLUMNS}&result=is.null${dateFilter}&${UNGRADED_ORDER}`);
   if (withCtx.ok) return withCtx.rows;
   // analysis_context may be missing on older schemas; grading still proceeds.
-  let query = `select=pick_id,date,player_id,market,side,line&result=is.null${dateFilter}`;
-  const r = await readAll(query);
+  // player + order stay on the fallback so name matching and page boundaries do too.
+  const r = await readAll(`select=${UNGRADED_COLUMNS_NO_CONTEXT}&result=is.null${dateFilter}&${UNGRADED_ORDER}`);
   return r.ok ? r.rows : [];
+}
+
+function gradeFields(result, actual) {
+  return {
+    result,
+    actual: actual != null ? actual : null,
+    graded_at: new Date().toISOString(),
+  };
+}
+
+function pickUrl(pickId) {
+  return `${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(pickId)}`;
+}
+
+async function patchPick(pickId, body) {
+  return fetch(pickUrl(pickId), {
+    method: 'PATCH', headers: { ...h(), Prefer: 'return=minimal' },
+    body: JSON.stringify(body),
+  });
 }
 
 export async function gradeOne(pickId, result, actual) {
   if (!logConfigured()) return false;
-  const res = await fetch(`${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(pickId)}`, {
-    method: 'PATCH', headers: { ...h(), Prefer: 'return=minimal' },
-    body: JSON.stringify({ result, actual: actual != null ? actual : null, graded_at: new Date().toISOString() }),
-  });
+  const res = await patchPick(pickId, gradeFields(result, actual));
   return res.ok;
+}
+
+// Settle result and postgame role in one PATCH. The same columns as gradeOne
+// plus gradeRoleContext. If that write does not land, retry the result columns
+// alone so a role-logging miss still cannot block the grade.
+export async function gradeSettled(pickId, result, actual, analysisContext, boxPlayer) {
+  if (!logConfigured() || !pickId) return false;
+  const gradeBody = gradeFields(result, actual);
+  let merged = null;
+  try {
+    const postgame = postgameRoleFacts(boxPlayer, projMinutesFromContext(analysisContext));
+    merged = mergeRolePostgame(analysisContext, postgame);
+  } catch (e) {
+    console.warn('[nba prop-log] role postgame write error:', (e && e.message) || e);
+  }
+  if (!merged) {
+    try {
+      const res = await patchPick(pickId, gradeBody);
+      return res.ok;
+    } catch (e) {
+      console.warn('[nba prop-log] grade write error:', (e && e.message) || e);
+      return false;
+    }
+  }
+  try {
+    const res = await patchPick(pickId, { ...gradeBody, analysis_context: merged });
+    if (res.ok) return true;
+    const text = await res.text().catch(() => '');
+    if (!isMissingContextColumn(res.status, text)) {
+      console.warn('[nba prop-log] role postgame write failed:', res.status, text);
+    }
+    const retry = await patchPick(pickId, gradeBody);
+    return retry.ok;
+  } catch (e) {
+    console.warn('[nba prop-log] role postgame write error:', (e && e.message) || e);
+    try {
+      const retry = await patchPick(pickId, gradeBody);
+      return retry.ok;
+    } catch (e2) {
+      console.warn('[nba prop-log] grade write error:', (e2 && e2.message) || e2);
+      return false;
+    }
+  }
 }
 
 // Best-effort postgame role write. Never throws: a logging miss must not
@@ -671,10 +739,7 @@ export async function gradeRoleContext(pickId, analysisContext, boxPlayer) {
     }
     const postgame = postgameRoleFacts(boxPlayer, projMinutesFromContext(ctx));
     const merged = mergeRolePostgame(ctx, postgame);
-    const patch = await fetch(`${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(pickId)}`, {
-      method: 'PATCH', headers: { ...h(), Prefer: 'return=minimal' },
-      body: JSON.stringify({ analysis_context: merged }),
-    });
+    const patch = await patchPick(pickId, { analysis_context: merged });
     if (!patch.ok) {
       const body = await patch.text().catch(() => '');
       if (!isMissingContextColumn(patch.status, body)) {
@@ -806,4 +871,4 @@ export function groupGradedByContext(rows) {
   return out;
 }
 
-export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext };
+export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext };

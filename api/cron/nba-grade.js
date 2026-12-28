@@ -10,13 +10,30 @@
 // and are graded on the next daily run, which retries every ungraded past date.
 
 import { fetchSchedule, fetchGameSummary } from '../_lib/nba/espnClient.js';
-import { readUngraded, gradeOne, gradeRoleContext, actualForMarket, gradeSide, logConfigured } from '../_lib/nba/propLog.js';
+import { readUngraded, gradeSettled, actualForMarket, gradeSide, logConfigured } from '../_lib/nba/propLog.js';
 import { normNbaName } from '../nba/results.js';
 import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { readUngradedFreeSamples, gradeFreeSamplesForDate } from '../_lib/freeSampleLog.js';
 
 const yyyymmdd = (iso) => iso.replace(/-/g, '');
 const isFinal = (status) => /final/i.test(String(status || ''));
+
+// One PATCH per row (result + postgame role together). Eight at a time is enough
+// for a 1,200-row slate to finish in a few seconds, inside the 60s cron limit,
+// without opening a PostgREST request per row back-to-back.
+export const GRADE_CONCURRENCY = 8;
+
+async function mapPool(items, limit, fn) {
+  const list = items || [];
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, list.length) }, async () => {
+    while (next < list.length) {
+      const item = list[next++];
+      await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
 
 export default async function handler(req, res) {
   if (process.env.CRON_SECRET && req.headers?.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
@@ -64,33 +81,29 @@ export default async function handler(req, res) {
           }
         } catch { /* skip */ }
       }
-      const recordRole = async (pick, boxPlayer) => {
-        try { await gradeRoleContext(pick.pick_id, pick.analysis_context ?? null, boxPlayer); }
-        catch (re) { console.warn('[nba-grade] role logging failed:', (re && re.message) || re); }
-      };
-      for (const p of (byDate[date] || [])) {
+      await mapPool(byDate[date] || [], GRADE_CONCURRENCY, async (p) => {
         // Match by ESPN player id, falling back to the normalized name.
         const bp = (p.player_id != null && boxById[String(p.player_id)]) || (p.player && boxByName[normNbaName(p.player)]) || null;
         if (!bp) {
           // Not in any final box yet. If every game that day is final, the player never
           // appeared -> void; otherwise retry next run.
           if (allFinal && boxesLoaded === finals.length && Object.keys(boxById).length > 0) {
-            await gradeOne(p.pick_id, 'void', null); voided++;
-            await recordRole(p, null);
+            await gradeSettled(p.pick_id, 'void', null, p.analysis_context ?? null, null);
+            voided++;
           } else pending++;
-          continue;
+          return;
         }
         const actual = actualForMarket(p.market, bp);
         if (bp.dnp || actual == null) {
-          await gradeOne(p.pick_id, 'void', actual); voided++;
-          await recordRole(p, bp);
-          continue;
+          await gradeSettled(p.pick_id, 'void', actual, p.analysis_context ?? null, bp);
+          voided++;
+          return;
         }
         const result = gradeSide(p.side, actual, p.line != null ? Number(p.line) : null);
-        if (!result) { pending++; continue; }
-        await gradeOne(p.pick_id, result, actual); graded++;
-        await recordRole(p, bp);
-      }
+        if (!result) { pending++; return; }
+        await gradeSettled(p.pick_id, result, actual, p.analysis_context ?? null, bp);
+        graded++;
+      });
       if ((freeByDate[date] || []).length) {
         try {
           const allBoxesReady = allFinal && boxesLoaded === finals.length && Object.keys(boxById).length > 0;

@@ -18,7 +18,8 @@ process.env.SUPABASE_SERVICE_KEY = 'test-key';
 delete process.env.CRON_SECRET;
 delete process.env.NBA_GRADE_BACKFILL_DAYS;
 
-const { default: gradeHandler } = await import('../api/cron/nba-grade.js');
+const { default: gradeHandler, GRADE_CONCURRENCY } = await import('../api/cron/nba-grade.js');
+const { readUngraded, gradeSettled } = await import('../api/_lib/nba/propLog.js');
 
 const RealDate = Date;
 const realFetch = globalThis.fetch;
@@ -69,7 +70,16 @@ function espnEvent(id, statusName, detail) {
   };
 }
 
-function espnSummary(playerId, name, pts) {
+function espnAthlete(playerId, name, minutes, pts, reb, ast, { starter = true, didNotPlay = false } = {}) {
+  return {
+    athlete: { id: String(playerId), displayName: name },
+    starter,
+    didNotPlay,
+    stats: [String(minutes), String(pts), String(reb), String(ast)],
+  };
+}
+
+function espnSummary(playerId, name, pts, extras = []) {
   return {
     header: { competitions: [{ status: { type: { name: 'STATUS_FINAL' } } }] },
     boxscore: {
@@ -77,12 +87,7 @@ function espnSummary(playerId, name, pts) {
         team: { abbreviation: 'LAL' },
         statistics: [{
           keys: ['minutes', 'points', 'rebounds', 'assists'],
-          athletes: [{
-            athlete: { id: String(playerId), displayName: name },
-            starter: true,
-            didNotPlay: false,
-            stats: ['34', String(pts), '5', '4'],
-          }],
+          athletes: [espnAthlete(playerId, name, 34, pts, 5, 4), ...extras],
         }],
       }],
     },
@@ -104,11 +109,17 @@ function installFetch() {
     const method = String(init.method || 'GET').toUpperCase();
 
     if (u.includes('/rest/v1/nba_prop_log') && method === 'GET') {
-      return jsonRes(picks.filter((p) => p.result == null).map((p) => ({
-        pick_id: p.pick_id, date: p.date, player_id: p.player_id,
-        market: p.market, side: p.side, line: p.line,
-        analysis_context: p.analysis_context ?? null,
-      })));
+      const parsed = new URL(u);
+      const cols = (parsed.searchParams.get('select') || '').split(',').map((c) => c.trim()).filter(Boolean);
+      const offset = Number(parsed.searchParams.get('offset') || 0);
+      const limit = Number(parsed.searchParams.get('limit') || 1000);
+      const page = picks.filter((p) => p.result == null).slice(offset, offset + limit).map((p) => {
+        if (!cols.length) return { ...p };
+        const out = {};
+        for (const c of cols) out[c] = p[c] ?? null;
+        return out;
+      });
+      return jsonRes(page);
     }
     if (u.includes('/rest/v1/nba_prop_log') && method === 'PATCH') {
       const id = decodeURIComponent((u.match(/pick_id=eq\.([^&]+)/) || [])[1] || '');
@@ -223,18 +234,16 @@ test('2 AM CT grades yesterday\'s final games and leaves live/OT picks pending',
   assert.equal(res.body.freeSamples.pending, 1);
   assert.equal(res.body.freeSamples.graded, 0);
 
-  const graded = patches.filter((p) => p.pick_id === 'y-final' && p.result);
-  assert.equal(graded.length, 1);
-  assert.equal(graded[0].result, 'win');
-  assert.equal(graded[0].actual, 22);
-
-  const rolePatch = patches.find((p) => p.pick_id === 'y-final' && p.analysis_context);
-  assert.ok(rolePatch, 'grader writes postgame role facts');
-  assert.equal(rolePatch.analysis_context.role.pregame.projMinutes, 32);
-  assert.equal(rolePatch.analysis_context.role.pregame.confirmed.starter, null);
-  assert.equal(rolePatch.analysis_context.role.postgame.started, true);
-  assert.equal(rolePatch.analysis_context.role.postgame.minutes, 34);
-  assert.equal(rolePatch.analysis_context.role.postgame.minutesDelta, 2);
+  const finalPatches = patches.filter((p) => p.pick_id === 'y-final');
+  assert.equal(finalPatches.length, 1, 'result and postgame role share one PATCH');
+  assert.equal(finalPatches[0].result, 'win');
+  assert.equal(finalPatches[0].actual, 22);
+  assert.ok(finalPatches[0].graded_at);
+  assert.equal(finalPatches[0].analysis_context.role.pregame.projMinutes, 32);
+  assert.equal(finalPatches[0].analysis_context.role.pregame.confirmed.starter, null);
+  assert.equal(finalPatches[0].analysis_context.role.postgame.started, true);
+  assert.equal(finalPatches[0].analysis_context.role.postgame.minutes, 34);
+  assert.equal(finalPatches[0].analysis_context.role.postgame.minutesDelta, 2);
 
   assert.equal(picks.find((p) => p.pick_id === 'y-live').result, null);
   assert.equal(picks.find((p) => p.pick_id === 'today').result, null);
@@ -261,6 +270,10 @@ test('unfinished games are graded cleanly on the next run once they are final', 
   assert.deepEqual(second.body.dates, ['2026-12-25', '2026-12-26']);
   assert.equal(second.body.graded, 1);
   assert.equal(second.body.voided, 0);
+  const livePatches = patches.filter((p) => p.pick_id === 'y-live');
+  assert.equal(livePatches.length, 1, 'the retry also writes result and role together');
+  assert.equal(livePatches[0].result, 'win');
+  assert.equal(livePatches[0].actual, 18);
   assert.equal(picks.find((p) => p.pick_id === 'y-live').result, 'win');
   assert.equal(picks.find((p) => p.pick_id === 'y-live').actual, 18);
   assert.equal(picks.find((p) => p.pick_id === 'y-live').analysis_context.role.pregame.projMinutes, 28);
@@ -294,9 +307,235 @@ test('role logging failure does not block result grading', async () => {
     assert.equal(res.body.graded, 1);
     assert.equal(picks.find((p) => p.pick_id === 'y-final').result, 'win');
     assert.equal(picks.find((p) => p.pick_id === 'y-final').actual, 22);
+    assert.equal(picks.find((p) => p.pick_id === 'y-final').analysis_context.role.postgame, null);
+    const landed = patches.filter((p) => p.pick_id === 'y-final');
+    assert.equal(landed.length, 1);
+    assert.equal(landed[0].result, 'win');
+    assert.equal(landed[0].analysis_context, undefined);
     assert.ok(warns.some((w) => /role postgame write failed/.test(w)));
   } finally {
     globalThis.fetch = orig;
     console.warn = ow;
+  }
+});
+
+test('a missing player_id still grades from the player name in one PATCH', async () => {
+  picks.push({
+    pick_id: 'jaylen-pr',
+    date: '2026-12-25',
+    player_id: null,
+    player: 'Jaylen Brown',
+    market: 'pts_rebs',
+    side: 'under',
+    line: 25.5,
+    result: null,
+    analysis_context: {
+      projMinutes: 33,
+      role: { pregame: { shadow: true, projMinutes: 33, confirmed: { starter: true, role: 'starter' } }, postgame: null },
+    },
+  });
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes(`/summary?event=${FINAL_EVENT}`)) {
+      summaryCalls.push(FINAL_EVENT);
+      return jsonRes(espnSummary('101', 'Final Guard', 22, [
+        espnAthlete('999', 'Jaylen Brown', 36, 14, 8, 3),
+      ]));
+    }
+    return orig(url, init);
+  };
+  try {
+    const res = mockRes();
+    await gradeHandler({ headers: {}, query: {} }, res);
+    assert.equal(res.statusCode, 200);
+    const landed = patches.filter((p) => p.pick_id === 'jaylen-pr');
+    assert.equal(landed.length, 1);
+    assert.equal(landed[0].result, 'win');
+    assert.equal(landed[0].actual, 22);
+    assert.equal(landed[0].analysis_context.role.pregame.confirmed.starter, true);
+    assert.equal(landed[0].analysis_context.role.postgame.started, true);
+    assert.equal(landed[0].analysis_context.role.postgame.minutes, 36);
+    assert.equal(landed[0].analysis_context.role.postgame.minutesDelta, 3);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test('a 1,200-row slate writes one PATCH per row and stays within the concurrency cap', async () => {
+  const n = 1200;
+  picks = Array.from({ length: n }, (_, i) => ({
+    pick_id: `row-${String(i).padStart(4, '0')}`,
+    date: '2026-12-25',
+    player: 'Final Guard',
+    player_id: '101',
+    market: 'points',
+    side: 'over',
+    line: 19.5,
+    result: null,
+    analysis_context: { projMinutes: 32, role: { pregame: { projMinutes: 32 }, postgame: null } },
+  }));
+  freeRows = [];
+  let inflight = 0;
+  let maxInflight = 0;
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    const method = String(init?.method || 'GET').toUpperCase();
+    const isGradePatch = u.includes('/rest/v1/nba_prop_log') && method === 'PATCH';
+    if (isGradePatch) {
+      inflight += 1;
+      if (inflight > maxInflight) maxInflight = inflight;
+      await Promise.resolve();
+    }
+    try {
+      return await orig(url, init);
+    } finally {
+      if (isGradePatch) inflight -= 1;
+    }
+  };
+  try {
+    const res = mockRes();
+    await gradeHandler({ headers: {}, query: {} }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.graded, n);
+    assert.equal(res.body.pending, 0);
+    assert.equal(res.body.voided, 0);
+    const gradePatches = patches.filter((p) => p.pick_id && p.pick_id.startsWith('row-'));
+    assert.equal(gradePatches.length, n);
+    assert.equal(new Set(gradePatches.map((p) => p.pick_id)).size, n);
+    for (const p of gradePatches) {
+      assert.equal(p.result, 'win');
+      assert.equal(p.actual, 22);
+      assert.ok(p.graded_at);
+      assert.equal(p.analysis_context.role.postgame.minutes, 34);
+      assert.equal(Object.keys(p).filter((k) => k !== 'pick_id').sort().join(','), 'actual,analysis_context,graded_at,result');
+    }
+    assert.equal(maxInflight, GRADE_CONCURRENCY);
+    assert.equal(inflight, 0);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test('readUngraded selects player, orders by pick_id, and pages past 1000 rows', async () => {
+  const urls = [];
+  const all = Array.from({ length: 1001 }, (_, i) => ({
+    pick_id: `p${String(i).padStart(4, '0')}`,
+    date: '2026-12-27',
+    player: i === 1000 ? 'Jaylen Brown' : `Player ${i}`,
+    player_id: String(1000 + i),
+    market: 'pts_rebs',
+    side: 'under',
+    line: 25.5,
+    analysis_context: null,
+  }));
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    urls.push(u);
+    const parsed = new URL(u);
+    const select = parsed.searchParams.get('select') || '';
+    assert.match(select, /(^|,)player(,|$)/);
+    assert.equal(parsed.searchParams.get('order'), 'pick_id.asc');
+    const offset = Number(parsed.searchParams.get('offset') || 0);
+    const limit = Number(parsed.searchParams.get('limit') || 0);
+    assert.equal(limit, 1000);
+    return jsonRes(all.slice(offset, offset + limit));
+  };
+  try {
+    const rows = await readUngraded();
+    assert.equal(rows.length, 1001);
+    assert.equal(new Set(rows.map((r) => r.pick_id)).size, 1001);
+    assert.equal(rows.find((r) => r.player === 'Jaylen Brown').market, 'pts_rebs');
+    assert.equal(urls.length, 2);
+    assert.match(urls[0], /offset=0/);
+    assert.match(urls[1], /offset=1000/);
+  } finally {
+    installFetch();
+  }
+});
+
+test('readUngraded keeps player and order when analysis_context is unavailable', async () => {
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    urls.push(u);
+    if (u.includes('analysis_context')) {
+      return jsonRes({ code: 'PGRST204', message: "Could not find the 'analysis_context' column of 'nba_prop_log' in the schema cache" }, 400);
+    }
+    const parsed = new URL(u);
+    assert.match(parsed.searchParams.get('select') || '', /(^|,)player(,|$)/);
+    assert.equal(parsed.searchParams.get('order'), 'pick_id.asc');
+    assert.doesNotMatch(parsed.searchParams.get('select') || '', /analysis_context/);
+    return jsonRes([{
+      pick_id: 'jaylen-pr', date: '2026-12-27', player: 'Jaylen Brown', player_id: '7',
+      market: 'pts_rebs', side: 'under', line: 25.5,
+    }]);
+  };
+  try {
+    const rows = await readUngraded();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].player, 'Jaylen Brown');
+    assert.equal(urls.length, 2);
+    assert.match(urls[0], /analysis_context/);
+    assert.doesNotMatch(urls[1], /analysis_context/);
+  } finally {
+    installFetch();
+  }
+});
+
+test('gradeSettled writes result and postgame role in one PATCH', async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ method: String(init.method || 'GET').toUpperCase(), body: JSON.parse(init.body) });
+    return jsonRes('', 204);
+  };
+  try {
+    const ok = await gradeSettled('2026-12-27|jaylen|pts_rebs|under', 'win', 22, {
+      projMinutes: 33,
+      injury: { status: 'Available' },
+      role: { pregame: { projMinutes: 33, confirmed: { starter: true, role: 'starter' } }, postgame: null },
+    }, { starter: true, min: 36, dnp: false });
+    assert.equal(ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, 'PATCH');
+    assert.deepEqual(Object.keys(calls[0].body).sort(), ['actual', 'analysis_context', 'graded_at', 'result']);
+    assert.equal(calls[0].body.result, 'win');
+    assert.equal(calls[0].body.actual, 22);
+    assert.equal(calls[0].body.analysis_context.injury.status, 'Available');
+    assert.equal(calls[0].body.analysis_context.role.pregame.confirmed.starter, true);
+    assert.equal(calls[0].body.analysis_context.role.postgame.started, true);
+    assert.equal(calls[0].body.analysis_context.role.postgame.minutes, 36);
+    assert.equal(calls[0].body.analysis_context.role.postgame.minutesDelta, 3);
+  } finally {
+    installFetch();
+  }
+});
+
+test('gradeSettled falls back to the result columns when analysis_context is missing', async () => {
+  const calls = [];
+  const warns = [];
+  const ow = console.warn;
+  console.warn = (...a) => warns.push(a.join(' '));
+  globalThis.fetch = async (url, init = {}) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    if (body.analysis_context) {
+      return jsonRes({ code: 'PGRST204', message: "Could not find the 'analysis_context' column of 'nba_prop_log' in the schema cache" }, 400);
+    }
+    return jsonRes('', 204);
+  };
+  try {
+    const ok = await gradeSettled('p1', 'loss', 30, { projMinutes: 33 }, { starter: false, min: 18, dnp: false });
+    assert.equal(ok, true);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].analysis_context);
+    assert.deepEqual(Object.keys(calls[1]).sort(), ['actual', 'graded_at', 'result']);
+    assert.equal(calls[1].result, 'loss');
+    assert.equal(calls[1].actual, 30);
+    assert.equal(calls[0].graded_at, calls[1].graded_at);
+    assert.ok(!warns.some((w) => /role postgame write failed/.test(w)));
+  } finally {
+    console.warn = ow;
+    installFetch();
   }
 });
