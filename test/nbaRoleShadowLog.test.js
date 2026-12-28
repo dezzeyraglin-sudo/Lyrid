@@ -282,8 +282,11 @@ await test('analyze logs role snapshots and the grader writes postgame facts wit
   assert.match(analyze, /attachNbaUsageFunnel\(withVerdicts/);
   assert.doesNotMatch(analyze, /projectMinutes\(\{[^}]*rolePregame/);
   const grade = fs.readFileSync(path.join(__dirname, '../api/cron/nba-grade.js'), 'utf8');
-  assert.match(grade, /gradeRoleContext/);
-  assert.match(grade, /role logging failed/);
+  assert.match(grade, /gradeSettled\(/);
+  assert.match(grade, /GRADE_CONCURRENCY/);
+  assert.doesNotMatch(grade, /gradeRoleContext/);
+  const propLog = fs.readFileSync(path.join(__dirname, '../api/_lib/nba/propLog.js'), 'utf8');
+  assert.match(propLog, /role postgame write failed/);
   const vercel = JSON.parse(fs.readFileSync(path.join(__dirname, '../vercel.json'), 'utf8'));
   const cron = vercel.crons.find((c) => c.path === '/api/cron/nba-grade');
   assert.equal(cron.schedule, '0 8 * * *');

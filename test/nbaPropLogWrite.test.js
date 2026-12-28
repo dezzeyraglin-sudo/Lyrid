@@ -157,7 +157,9 @@ await test('analyze awaits the prop-log write and still keeps logging from faili
   assert.match(analyze, /\[nba prop-log\] write failed/);
   assert.match(analyze, /attachNbaUsageFunnel\(withVerdicts/);
   const grade = fs.readFileSync(path.join(__dirname, '../api/cron/nba-grade.js'), 'utf8');
-  assert.match(grade, /gradeRoleContext/);
+  assert.match(grade, /gradeSettled\(/);
+  assert.match(grade, /GRADE_CONCURRENCY/);
+  assert.doesNotMatch(grade, /gradeRoleContext/);
   const vercel = JSON.parse(fs.readFileSync(path.join(__dirname, '../vercel.json'), 'utf8'));
   const cron = vercel.crons.find((c) => c.path === '/api/cron/nba-grade');
   assert.equal(cron.schedule, '0 8 * * *');
