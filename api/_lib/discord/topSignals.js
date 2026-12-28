@@ -6,8 +6,10 @@
 // Top signals = the plays in the noon Discord "Lyrid — Today's Top Signals"
 // digest (api/cron/post-digest.js): up to DIGEST_MAX_PLAYS (8) plays, NBA
 // isBet candidates ranked STRONG before LEAN then by edge, as rendered by
-// digestEmbed() (first 8). NFL proven-edge plays are omitted from published
-// digests while NFL_PUBLISHED_SIGNALS is false.
+// digestEmbed() (first 8). The digest labels plays with engineTier, which can
+// be LEAN even when the wrap-up must still grade that published play. NFL
+// proven-edge plays are omitted from published digests while
+// NFL_PUBLISHED_SIGNALS is false.
 //
 // 1. Exact: post-digest records the plays it posted in discord_digest_posts
 //    (supabase/migrations/20261219_discord_digest_posts.sql). The wrap-up reads
@@ -83,12 +85,13 @@ function engineTierOf(row) {
 
 // Same ordering as serverDigest.nbaPlaysFromAnalysis: STRONG before LEAN, then edge desc.
 export function rankTopSignals(rows, limit = DIGEST_MAX_PLAYS) {
-  // Full-slate logging stores LEAN / AVOID next to TAKE. Top-signal fallback stays
-  // on the bet board: TAKE, plus legacy rows logged before verdicts existed.
+  // Full-slate logging stores LEAN / AVOID next to TAKE. Fallback reconstructs
+  // the digest's published NBA board: TAKE and LEAN, plus legacy rows logged
+  // before verdicts existed. AVOID stays off, and the list is still capped.
   const list = (Array.isArray(rows) ? rows : []).filter((r) => {
     if (!r) return false;
     const v = String(r.verdict || '').trim().toUpperCase();
-    return !v || v === 'TAKE';
+    return !v || v === 'TAKE' || v === 'LEAN';
   });
   return list.map((r, i) => ({ r, i, tier: engineTierOf(r), edge: approxEdge(r) }))
     .sort((a, b) => {

@@ -21,7 +21,9 @@
 //
 // Webhook: DISCORD_RESULTS_WEBHOOK if set, otherwise DISCORD_PUBLISH_WEBHOOK.
 //
-// Nothing is posted when yesterday has no graded (win/loss/push) picks.
+// Nothing is posted when yesterday's published NBA top signals have no graded
+// (win/loss/push) results. TAKE-only board stats stay in the JSON audit and
+// must not hide a day whose digest posted LEAN signals.
 //
 // Manual checks (need the CRON_SECRET bearer when CRON_SECRET is set):
 //   ?dry=1              build the wrap-up and return the Discord payload; posts
@@ -103,12 +105,27 @@ export default async function handler(req, res) {
     log('read_error', { ...clock, error: dayRead.error });
     return res.status(502).json({ ok: false, error: 'prop_log_read_failed', detail: dayRead.error, ...clock });
   }
+  // Full-board TAKE / legacy audit stats. Calibration and betting records keep
+  // using isBetLogRow; the Discord wrap-up is gated on published top signals.
   const dayBetRows = (dayRead.rows || []).filter(isBetLogRow);
   const day = tally(dayBetRows);
 
-  if (day.decided === 0) {
-    log('skipped_no_graded_picks', { ...clock, rows: day.total, voids: day.voids, pending: day.pending });
-    return res.status(200).json({ ok: true, skipped: 'no_graded_picks', ...clock, rows: day.total, voids: day.voids, pending: day.pending, dry_run: dry || undefined });
+  // Discord post: ONLY yesterday's top signals (the noon "Today's Top Signals"
+  // digest), including LEAN plays the digest actually published. Exact posted
+  // plays when recorded; otherwise recomputed + labelled.
+  const top = await resolveTopSignals({ date, rows: dayRead.rows });
+  const topTally = tallySignals(top.signals);
+
+  if (topTally.decided === 0) {
+    log('skipped_no_graded_picks', {
+      ...clock, rows: topTally.total, voids: topTally.voids, pending: topTally.pending,
+      board_rows: day.total, top_mode: top.mode,
+    });
+    return res.status(200).json({
+      ok: true, skipped: 'no_graded_picks', ...clock,
+      rows: topTally.total, voids: topTally.voids, pending: topTally.pending,
+      dry_run: dry || undefined,
+    });
   }
 
   // Full-board rolling record through the result date: audit JSON / logs only.
@@ -124,11 +141,6 @@ export default async function handler(req, res) {
   } else {
     log('rolling_unavailable', { ...clock, error: rollRead.error });
   }
-
-  // Discord post: ONLY yesterday's top signals (the noon "Today's Top Signals"
-  // digest). Exact posted plays when recorded; otherwise recomputed + labelled.
-  const top = await resolveTopSignals({ date, rows: dayRead.rows });
-  const topTally = tallySignals(top.signals);
   const payload = buildTopSignalsEmbed({
     date, signals: top.signals, mode: top.mode, otherSports: top.otherSports, now: _test.now || new Date(),
   });
