@@ -129,8 +129,12 @@ test('fallback ranking: digest rule (STRONG first, edge desc), capped at 8, skip
   assert.ok(!top.some(r => ['India Nine', 'Juliet Ten', 'Kilo Eleven'].includes(r.player)));
   const withAvoid = rankTopSignals([...pool, row('Avoid Guy', 'points', 'under', 30.5, 1, 'win', 0, { verdict: 'AVOID' })]);
   assert.ok(!withAvoid.some(r => r.player === 'Avoid Guy'));
-  const withLean = rankTopSignals([...pool, row('Lean Guy', 'points', 'under', 30.5, 1, 'win', 0, { verdict: 'LEAN' })]);
-  assert.ok(!withLean.some(r => r.player === 'Lean Guy'));
+  const leanOnly = rankTopSignals([
+    row('Lean Guy', 'points', 'under', 30.5, 1, 'win', 0, { verdict: 'LEAN' }),
+    row('Lean Two', 'rebounds', 'under', 8.5, 4, 'loss', 10, { verdict: 'LEAN' }),
+    row('Avoid Guy', 'points', 'under', 30.5, 1, 'win', 0, { verdict: 'AVOID' }),
+  ]);
+  assert.deepEqual(leanOnly.map(r => r.player).sort(), ['Lean Guy', 'Lean Two']);
 });
 
 test('resolveTopSignals: recorded digest -> exact posted plays only', async () => {
@@ -146,6 +150,28 @@ test('resolveTopSignals: recorded digest -> exact posted plays only', async () =
   assert.deepEqual(top.signals.map(s => s.result), ['loss', 'win']);
   assert.equal(top.otherSports.length, 1);
   assert.equal(top.otherSports[0].sport, 'WNBA');
+});
+
+test('resolveTopSignals: recorded LEAN digest plays are graded even with no TAKE rows', async () => {
+  const date = '2026-12-26';
+  const rows = [
+    { pick_id: date + '|Derik Queen|pts_rebs|under', date, player: 'Derik Queen', market: 'pts_rebs', side: 'under', line: 17, projection: 13.2, logged_at: date + 'T12:00:00Z', result: 'win', actual: 13, verdict: 'LEAN' },
+    { pick_id: date + '|Jeremiah Fears|pts_rebs|under', date, player: 'Jeremiah Fears', market: 'pts_rebs', side: 'under', line: 19.5, projection: 16.1, logged_at: date + 'T12:00:00Z', result: 'loss', actual: 20, verdict: 'LEAN' },
+    { pick_id: date + '|Board Extra|points|under', date, player: 'Board Extra', market: 'points', side: 'under', line: 22.5, projection: 10, logged_at: date + 'T12:00:00Z', result: 'win', actual: 8, verdict: 'LEAN' },
+  ];
+  const plays = [
+    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Derik Queen vs BKN', lean: 'UNDER 17', tier: 'LEAN' },
+    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Jeremiah Fears vs BKN', lean: 'UNDER 19.5', tier: 'LEAN' },
+    { sport: 'NFL', market: 'Rushing Yards', matchup: 'Chase Brown vs IND', lean: 'UNDER 53.5', tier: 'PROVEN EDGE' },
+  ];
+  const top = await resolveTopSignals({ date, rows, readDigest: async () => ({ status: 'recorded', plays }) });
+  assert.equal(top.mode, 'posted');
+  assert.deepEqual(top.signals.map(s => s.player), ['Derik Queen', 'Jeremiah Fears']);
+  assert.deepEqual(top.signals.map(s => s.result), ['win', 'loss']);
+  assert.equal(top.signals[0].actual, 13);
+  assert.equal(top.signals[1].actual, 20);
+  assert.ok(!top.signals.some(s => s.player === 'Board Extra'));
+  assert.equal(top.otherSports.length, 0);
 });
 
 test('resolveTopSignals: no record / table missing -> recomputed, labelled, max 8, never the full board', async () => {
@@ -304,4 +330,87 @@ test('handler: no recorded row for the date -> recomputed fallback', async () =>
   assert.equal(r.body.top_signals.mode, 'recomputed');
   assert.equal(r.body.top_signals.reason, 'digest_not_recorded');
   assert.equal(r.body.top_signals.count, 8);
+});
+
+const leanDayRow = (player, market, side, line, projection, result, actual, extra = {}) => ({
+  pick_id: '2026-12-26|' + player + '|' + market + '|' + side, date: '2026-12-26', player, market, side, line, projection,
+  logged_at: '2026-12-26T12:00:00Z', result, actual, verdict: 'LEAN', ...extra,
+});
+
+test('handler: Dec 26-style day with published LEAN signals and no TAKE rows still posts', async () => {
+  hooks.now = new Date('2026-12-27T12:30:00Z'); // 6:30 AM CST
+  propLog = [
+    leanDayRow('Derik Queen', 'pts_rebs', 'under', 17, 13.2, 'win', 13),
+    leanDayRow('Jeremiah Fears', 'pts_rebs', 'under', 19.5, 16.1, 'loss', 20),
+    ...Array.from({ length: 65 }, (_, i) => leanDayRow('Lean Board ' + i, 'points', 'under', 20.5, 12, i % 2 ? 'win' : 'loss', i % 2 ? 12 : 24)),
+  ];
+  digestRows = [{ date: '2026-12-26', source: 'generated', plays: [
+    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Derik Queen vs BKN', lean: 'UNDER 17', tier: 'LEAN' },
+    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Jeremiah Fears vs BKN', lean: 'UNDER 19.5', tier: 'LEAN' },
+    { sport: 'NFL', market: 'Rushing Yards', matchup: 'Chase Brown vs IND', lean: 'UNDER 53.5', tier: 'PROVEN EDGE' },
+    { sport: 'NFL', market: 'Rushing Yards', matchup: 'Anthony Richardson Sr. vs CIN', lean: 'UNDER 51.5', tier: 'PROVEN EDGE' },
+  ] }];
+  const r = await call();
+  assert.equal(r.body.posted, true, JSON.stringify(r.body));
+  assert.equal(r.body.date, '2026-12-26');
+  assert.equal(r.body.top_signals.mode, 'posted');
+  assert.equal(r.body.top_signals.count, 2);
+  assert.equal(r.body.top_signals.record, '1-1');
+  assert.equal(r.body.record, '0-0'); // TAKE / legacy betting record stays empty
+  const desc = posts[0].embeds[0].description;
+  assert.match(desc, /Yesterday's Top Signals: 1-1/);
+  assert.match(desc, /✅ W · Derik Queen UNDER 17 P\+R → 13/);
+  assert.match(desc, /❌ L · Jeremiah Fears UNDER 19\.5 P\+R → 20/);
+  assert.doesNotMatch(desc, /Lean Board/);
+  assert.doesNotMatch(desc, /Chase Brown|Anthony Richardson|NFL/);
+  assert.deepEqual(published, ['nba-results-2026-12-26']);
+});
+
+test('handler: normal TAKE day still posts only the published top signals', async () => {
+  digestRows = [{ date: D, source: 'generated', plays: [
+    digestPlay('Alpha One', 'Points', 'UNDER 20.5'),
+    digestPlay('Bravo Two', 'Pts+Reb+Ast', 'UNDER 30.5'),
+  ] }];
+  propLog = BOARD.map(r => ({ ...r, verdict: 'TAKE' }));
+  const r = await call();
+  assert.equal(r.body.posted, true, JSON.stringify(r.body));
+  assert.equal(r.body.top_signals.mode, 'posted');
+  assert.equal(r.body.top_signals.count, 2);
+  const desc = posts[0].embeds[0].description;
+  assert.match(desc, /Alpha One UNDER 20\.5 PTS/);
+  assert.match(desc, /Bravo Two UNDER 30\.5 PRA/);
+  assert.doesNotMatch(desc, /India Nine|Late Twelve|Kilo Eleven/);
+});
+
+test('handler: unrecorded LEAN-only day recomputes top signals instead of skipping', async () => {
+  hooks.now = new Date('2026-12-27T12:30:00Z');
+  propLog = [
+    leanDayRow('Derik Queen', 'pts_rebs', 'under', 17, 13.2, 'win', 13),
+    leanDayRow('Jeremiah Fears', 'pts_rebs', 'under', 19.5, 16.1, 'loss', 20),
+    ...Array.from({ length: 10 }, (_, i) => leanDayRow('Lean Board ' + i, 'points', 'under', 20.5, 19.8, 'win', 12)),
+  ];
+  const r = await call({ dry: '1' });
+  assert.equal(r.body.dry_run, true, JSON.stringify(r.body));
+  assert.equal(r.body.top_signals.mode, 'recomputed');
+  assert.ok(r.body.top_signals.count > 0 && r.body.top_signals.count <= 8);
+  assert.ok(r.body.top_signals.picks.some(p => p.player === 'Derik Queen'));
+  assert.ok(r.body.top_signals.picks.some(p => p.player === 'Jeremiah Fears'));
+  assert.equal(posts.length, 0);
+});
+
+test('handler: nothing to report skips without posting', async () => {
+  hooks.now = new Date('2026-12-27T12:30:00Z');
+  propLog = [
+    leanDayRow('Derik Queen', 'pts_rebs', 'under', 17, 13.2, null, null),
+    leanDayRow('Jeremiah Fears', 'pts_rebs', 'under', 19.5, 16.1, 'void', null),
+    leanDayRow('Avoid Only', 'points', 'under', 10.5, 4, 'win', 2, { verdict: 'AVOID' }),
+  ];
+  digestRows = [{ date: '2026-12-26', source: 'generated', plays: [
+    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Derik Queen vs BKN', lean: 'UNDER 17', tier: 'LEAN' },
+    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Jeremiah Fears vs BKN', lean: 'UNDER 19.5', tier: 'LEAN' },
+  ] }];
+  const r = await call();
+  assert.equal(r.body.skipped, 'no_graded_picks');
+  assert.equal(posts.length, 0);
+  assert.deepEqual(published, []);
 });
