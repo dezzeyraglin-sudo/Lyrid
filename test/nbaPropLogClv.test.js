@@ -22,28 +22,32 @@ function mockFetch(handler) {
 const MISSING_CLV = { status: 400, body: { code: 'PGRST204', message: "Could not find the 'latest_line' column of 'nba_prop_log' in the schema cache" } };
 
 await test('first capture stores opening line and latest_line when CLV columns exist', async () => {
-  const m = mockFetch((c) => (c.method === 'POST' ? { status: 201 } : { status: 200, body: [{ pick_id: 'p1', line: 20.5, latest_line: 20.5 }] }));
+  const m = mockFetch((c) => (c.method === 'POST' ? { status: 201 } : { status: 200, body: [{ pick_id: 'p1', line: 20.5, latest_line: 20.5, verdict: 'TAKE', projection: 17, injury_status: null, teammates_out: null }] }));
   try {
     await P.logPicks([pick()]);
     const post = m.calls.find((c) => c.method === 'POST');
     assert.strictEqual(post.body[0].line, 20.5);
     assert.strictEqual(post.body[0].latest_line, 20.5);
+    assert.strictEqual(post.body[0].opening_verdict, 'TAKE');
     assert.ok(!m.calls.some((c) => c.method === 'PATCH'));
   } finally { m.restore(); }
 });
-await test('a moved line updates latest_line only, never the opening line', async () => {
-  const m = mockFetch((c) => (c.method === 'POST' ? { status: 201 } : c.method === 'PATCH' ? { status: 200, body: '' } : { status: 200, body: [{ pick_id: 'p1', line: 20.5, latest_line: 20.5 }] }));
+await test('a moved line updates latest_line and live verdict fields, never the opening line', async () => {
+  const m = mockFetch((c) => (c.method === 'POST' ? { status: 201 } : c.method === 'PATCH' ? { status: 200, body: '' } : { status: 200, body: [{ pick_id: 'p1', date: '2026-12-21', line: 20.5, latest_line: 20.5, verdict: 'TAKE', projection: 17, side: 'under' }] }));
   try {
-    await P.logPicks([pick({ line: 18.5 })]);
-    const patch = m.calls.find((c) => c.method === 'PATCH');
+    await P.logPicks([pick({ line: 18.5, verdict: 'LEAN', projection: 17.4 })]);
+    const patch = m.calls.find((c) => c.method === 'PATCH' && c.body && c.body.latest_line === 18.5);
     assert.ok(patch, 'expected PATCH');
     assert.strictEqual(patch.body.latest_line, 18.5);
+    assert.strictEqual(patch.body.verdict, 'LEAN');
+    assert.strictEqual(patch.body.projection, 17.4);
     assert.ok(!('line' in patch.body));
+    assert.ok(!('side' in patch.body));
     assert.ok(patch.body.line_updated_at);
   } finally { m.restore(); }
 });
 await test('re-analysis backfills latest_line when the column is still null and the line has not moved', async () => {
-  const m = mockFetch((c) => (c.method === 'POST' ? { status: 201 } : c.method === 'PATCH' ? { status: 200, body: '' } : { status: 200, body: [{ pick_id: 'p1', line: 20.5, latest_line: null }] }));
+  const m = mockFetch((c) => (c.method === 'POST' ? { status: 201 } : c.method === 'PATCH' ? { status: 200, body: '' } : { status: 200, body: [{ pick_id: 'p1', date: '2026-12-21', line: 20.5, latest_line: null, verdict: 'TAKE', projection: 17 }] }));
   try {
     await P.logPicks([pick({ line: 20.5 })]);
     const patch = m.calls.find((c) => c.method === 'PATCH');
@@ -61,7 +65,7 @@ await test('falls back to insert-only when CLV columns are missing', async () =>
     assert.strictEqual(posts.length, 2);
     assert.ok(!('latest_line' in posts[1].body[0]));
     assert.strictEqual(posts[1].body[0].verdict, 'TAKE');
-    assert.ok(!m.calls.some((c) => c.method !== 'POST'));
+    assert.ok(!m.calls.some((c) => c.method === 'PATCH'));
   } finally { m.restore(); }
 });
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -121,9 +121,9 @@ suite('paywall(): server-side enforcement');
 const nbaBody = {
   date: '2026-12-17', count: 3,
   candidates: [
-    { isBet: true, player: 'Player A', market: 'points', line: 24.5, side: 'over', lean: 'over', engineTier: 'STRONG', edge: 3 },
-    { isBet: true, player: 'Player B', market: 'rebounds', line: 8.5, side: 'under', lean: 'under', engineTier: 'LEAN', edge: 2 },
-    { isBet: true, player: 'Player C', market: 'assists', line: 6.5, side: 'over', lean: 'over', engineTier: 'LEAN', edge: 1 },
+    { isBet: true, player: 'Player A', market: 'points', line: 24.5, side: 'over', lean: 'over', engineTier: 'STRONG', verdict: 'TAKE', edge: 3 },
+    { isBet: true, player: 'Player B', market: 'rebounds', line: 8.5, side: 'under', lean: 'under', engineTier: 'STRONG', verdict: 'TAKE', edge: 2 },
+    { isBet: true, player: 'Player C', market: 'assists', line: 6.5, side: 'over', lean: 'over', engineTier: 'STRONG', verdict: 'TAKE', edge: 1 },
   ],
   players: [{ player: 'Player A' }], playerCards: [{}], verdictBoard: { takes: [1] }, diagnostics: { probe: { secret: 1 } }, reason: null,
 };

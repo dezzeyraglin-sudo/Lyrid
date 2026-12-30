@@ -63,7 +63,7 @@ await test('logPicks retries a transient fetch failed POST and then writes the s
       }
       return { status: 201 };
     }
-    return { status: 200, body: [{ pick_id: pick().pickId, line: 20.5, latest_line: 20.5 }] };
+    return { status: 200, body: [{ pick_id: pick().pickId, date: '2026-12-27', line: 20.5, latest_line: 20.5, verdict: 'TAKE', projection: 22.1, side: 'over' }] };
   });
   try {
     const n = await P.logPicks([pick()]);
@@ -82,7 +82,7 @@ await test('logPicks retries a 503 and does not retry a 409 duplicate conflict',
       posts++;
       return posts === 1 ? { status: 503, body: 'unavailable' } : { status: 201 };
     }
-    return { status: 200, body: [{ pick_id: pick().pickId, line: 20.5, latest_line: 20.5 }] };
+    return { status: 200, body: [{ pick_id: pick().pickId, date: '2026-12-27', line: 20.5, latest_line: 20.5, verdict: 'TAKE', projection: 22.1, side: 'over' }] };
   });
   try {
     assert.equal(await P.logPicks([pick()]), 1);
@@ -125,28 +125,32 @@ await test('logPicks chunks a full slate and still stores shadow role snapshots'
   } finally { m.restore(); }
 });
 
-await test('re-analysis still ignore-duplicates so the opening snapshot is not overwritten', async () => {
+await test('re-analysis ignore-duplicates the opening line/side and rewrites the live verdict', async () => {
   const m = mockFetch(async (c) => {
+    if (c.method === 'POST' && String(c.url).includes('nba_prop_log_history')) return { status: 201 };
     if (c.method === 'POST') {
       assert.match(c.url, /on_conflict=pick_id/);
       return { status: 201 };
     }
     if (c.method === 'PATCH') {
-      assert.deepEqual(Object.keys(c.body).sort(), ['latest_line', 'line_updated_at']);
+      assert.ok(!('line' in c.body));
+      assert.ok(!('side' in c.body));
       return { status: 200, body: '' };
     }
-    return { status: 200, body: [{ pick_id: pick().pickId, line: 20.5, latest_line: 20.5 }] };
+    if (String(c.url).includes('date=eq.')) return { status: 200, body: [] };
+    return { status: 200, body: [{ pick_id: pick().pickId, date: '2026-12-27', line: 20.5, latest_line: 20.5, verdict: 'TAKE', projection: 22.1, side: 'over' }] };
   });
   try {
-    await P.logPicks([pick({ line: 18.5, verdict: 'AVOID' })]);
-    const post = m.calls.find((c) => c.method === 'POST');
+    await P.logPicks([pick({ line: 18.5, verdict: 'AVOID', projection: 21.0 })]);
+    const post = m.calls.find((c) => c.method === 'POST' && String(c.url).includes('on_conflict=pick_id'));
     assert.equal(post.body[0].line, 18.5);
     const patch = m.calls.find((c) => c.method === 'PATCH');
     assert.ok(patch);
     assert.equal(patch.body.latest_line, 18.5);
+    assert.equal(patch.body.verdict, 'AVOID');
+    assert.equal(patch.body.projection, 21.0);
     assert.ok(!('line' in patch.body));
-    assert.ok(!('analysis_context' in patch.body));
-    assert.ok(!('verdict' in patch.body));
+    assert.ok('analysis_context' in patch.body);
   } finally { m.restore(); }
 });
 

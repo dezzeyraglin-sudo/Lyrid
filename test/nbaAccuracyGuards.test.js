@@ -98,7 +98,7 @@ await test('verdict board TAKE list: dedupe keeps one row per player', () => {
   assert.strictEqual(dedupeBestPerPlayer(vb.take).length, 2);
 });
 await test('free teaser / Top Signals plays show each player once', () => {
-  const c = (playerId, market, edge) => ({ player: 'P' + playerId, playerId, market, side: 'under', lean: 'under', line: 10.5, edge, tier: 'LEAN', isBet: true, verdict: 'TAKE', date: '2026-12-21' });
+  const c = (playerId, market, edge) => ({ player: 'P' + playerId, playerId, market, side: 'under', lean: 'under', line: 10.5, edge, tier: 'STRONG', engineTier: 'STRONG', isBet: true, verdict: 'TAKE', date: '2026-12-21' });
   const { plays, freeSamples } = nbaPlaysFromAnalysis({ date: '2026-12-21', candidates: [c(1, 'pra', 0.3), c(1, 'pts_rebs', 0.25), c(1, 'points', 0.2), c(2, 'assists', 0.15)] });
   assert.strictEqual(plays.length, 2);
   assert.strictEqual(new Set(freeSamples.map((s) => s.playerId)).size, freeSamples.length);

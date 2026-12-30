@@ -1,9 +1,10 @@
 // api/_lib/nba/propLog.js
 // Server-side prop log + grading feed (plan step 4). ADDITIVE to the frontend's manual
 // uploads — calibration reads from whichever has data (server preferred once flowing). Every
-// analyzed prop is captured once (pick_id dedupe, never clobbering a graded row), including
-// TAKE / LEAN / AVOID; a nightly grader settles them from ESPN box scores; analyze reads
-// TAKE + legacy bet rows for calibration so research verdicts cannot move the live rates.
+// analyzed prop is captured once (pick_id dedupe). Opening `line` / `side` stay put so the
+// nightly grader can settle the first-capture market; a later analyze or pre-tip rescan
+// rewrites the live verdict / projection / injury context on ungraded rows so the log
+// matches the board. Graded rows are never rewritten.
 //
 // Table (run once):
 //   create table if not exists nba_prop_log (
@@ -17,7 +18,11 @@
 //       -- analysis_context.role.pregame is the shadow starter/minutes snapshot;
 //          analysis_context.role.postgame is written by the 2 AM CT grader.
 //     result text, actual numeric,
-//     logged_at timestamptz default now(), graded_at timestamptz);
+//     logged_at timestamptz default now(), graded_at timestamptz,
+//     opening_verdict, opening_projection, rescored_at, rescore_reason, superseded
+//       -- live rescore columns (supabase/migrations/20261230_nba_prop_log_rescore.sql)
+//     );
+//   nba_prop_log_history stores opening + material rescore snapshots.
 //   create index if not exists nba_prop_log_grade on nba_prop_log (date, result);
 //
 // Env: SUPABASE_URL + SUPABASE_SERVICE_KEY (or SUPABASE_SERVICE_ROLE_KEY).
@@ -63,6 +68,13 @@ export const CONTEXT_COLUMNS = [
   'usage_shift', 'usage_funnel', 'usg_pct',
   'verdict_reason', 'why_reasons', 'analysis_context',
 ];
+
+export const RESCORE_COLUMNS = [
+  'opening_verdict', 'opening_projection', 'rescored_at', 'rescore_reason', 'superseded',
+];
+export const LINE_MOVE_POINTS = 1;
+const HISTORY_TABLE = 'nba_prop_log_history';
+export const RESCORE_CONCURRENCY = 8;
 
 const asArray = (v) => (Array.isArray(v) ? v : null);
 const asText = (v) => {
@@ -420,6 +432,72 @@ export function isMissingClvColumn(status, body) {
   return (status === 400 || status === 404) && missing && /latest_line|line_updated_at/i.test(s);
 }
 
+export function isMissingRescoreColumn(status, body) {
+  const s = String(body || '');
+  let code = null;
+  try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
+  const missing = code === '42703' || code === 'PGRST204'
+    || /42703|PGRST204|does not exist|schema cache/i.test(s);
+  if (!((status === 400 || status === 404) && missing)) return false;
+  return RESCORE_COLUMNS.some((col) => new RegExp(col, 'i').test(s));
+}
+
+export function isMissingHistoryTable(status, body) {
+  return (status === 404 || status === 400) && /PGRST205|42P01|nba_prop_log_history|does not exist|schema cache/i.test(String(body || ''));
+}
+
+export function teammatesOutKey(list) {
+  return (Array.isArray(list) ? list : [])
+    .map((t) => String((t && (t.name || t)) || '').trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join('|');
+}
+
+// Material change vs the stored live/opening read. Used to decide history
+// writes and Discord digest corrections. Live verdicts still refresh on any
+// re-analyze so the log matches the board.
+export function materialChangeReasons(existing, pick) {
+  if (!existing || !pick) return [];
+  const reasons = [];
+  const prevLine = existing.latest_line != null ? Number(existing.latest_line)
+    : (existing.line != null ? Number(existing.line) : null);
+  if (prevLine != null && pick.line != null && Math.abs(prevLine - Number(pick.line)) >= LINE_MOVE_POINTS - 1e-9) {
+    reasons.push('line_move');
+  }
+  const prevInj = String(existing.injury_status || '').trim().toLowerCase();
+  const nextInj = String(injuryStatusOf(pick) || pick.injuryStatus || '').trim().toLowerCase();
+  if (nextInj && prevInj && nextInj !== prevInj) reasons.push('injury_status');
+  else if (nextInj && !prevInj && nextInj !== 'available') reasons.push('injury_status');
+  const prevMates = teammatesOutKey(existing.teammates_out);
+  const nextMates = teammatesOutKey(teammatesOutOf(pick) || pick.teammatesOut);
+  if ((prevMates || nextMates) && prevMates !== nextMates) reasons.push('teammate_out');
+  const prevVerdict = normalizeVerdict(existing.verdict);
+  const nextVerdict = normalizeVerdict(pick.verdict);
+  if (prevVerdict && nextVerdict && prevVerdict !== nextVerdict) reasons.push('verdict');
+  const prevSide = normalizeSide(existing.verdict_side || existing.side);
+  const nextSide = normalizeSide(pick.verdictSide || pick.side);
+  if (prevSide && nextSide && prevSide !== nextSide) reasons.push('side');
+  return reasons;
+}
+
+function liveFieldsDiffer(existing, pick) {
+  if (!existing || !pick) return false;
+  if (normalizeVerdict(existing.verdict) !== normalizeVerdict(pick.verdict)) return true;
+  if (existing.projection != null && pick.projection != null
+    && Math.abs(Number(existing.projection) - Number(pick.projection)) >= 0.05) return true;
+  if ((existing.projection == null) !== (pick.projection == null)) return true;
+  const prevLine = existing.latest_line != null ? Number(existing.latest_line)
+    : (existing.line != null ? Number(existing.line) : null);
+  if (pick.line != null && (prevLine == null || Math.abs(prevLine - Number(pick.line)) >= 1e-9)) return true;
+  if (existing.latest_line == null && pick.line != null) return true;
+  const prevInj = String(existing.injury_status || '').trim().toLowerCase();
+  const nextInj = String(injuryStatusOf(pick) || '').trim().toLowerCase();
+  if (nextInj && prevInj !== nextInj) return true;
+  if (teammatesOutKey(existing.teammates_out) !== teammatesOutKey(teammatesOutOf(pick) || pick.teammatesOut)) return true;
+  return materialChangeReasons(existing, pick).length > 0;
+}
+
 // True when a PostgREST/Postgres error says an analysis-context column is missing
 // (supabase/migrations/20261222_nba_prop_log_analysis_context.sql not applied yet).
 export function isMissingContextColumn(status, body) {
@@ -515,57 +593,255 @@ async function postRowsChunked(rows) {
 // Writes `verdict` when the column exists. If the migration hasn't been applied
 // yet, PostgREST rejects the batch for the unknown column; retry once without
 // `verdict` so live logging keeps working, and warn so the migration gets run.
-// First capture keeps the OPENING line in `line` (ignore-duplicates never overwrites it).
-// When the CLV columns exist, re-analyses also record the latest seen line in
-// `latest_line` (+ line_updated_at) so opening vs latest / closing line value can be
-// measured. If the columns don't exist yet, this falls back to the insert-only behavior.
-async function updateLatestLines(picks) {
-  const ids = picks.map((p) => p.pickId).filter(Boolean);
-  if (!ids.length) return { ok: true, updated: 0 };
+const LIVE_SELECT = [
+  'pick_id', 'date', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
+  'injury_status', 'teammates_out', 'result',
+  ...RESCORE_COLUMNS,
+].join(',');
+const LIVE_SELECT_NO_RESCORE = [
+  'pick_id', 'date', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
+  'injury_status', 'teammates_out', 'result',
+].join(',');
+const LIVE_SELECT_CLV = 'pick_id,line,latest_line,verdict,projection,result,side';
+
+async function mapPool(items, limit, fn) {
+  const list = items || [];
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, list.length) }, async () => {
+    while (next < list.length) {
+      const item = list[next++];
+      await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
+async function readExistingPicks(ids) {
   const existing = [];
   const chunkSize = 40;
-  for (let i = 0; i < ids.length; i += chunkSize) {
-    const chunk = ids.slice(i, i + chunkSize);
-    const inList = chunk.map((x) => '"' + String(x).replace(/"/g, '') + '"').join(',');
-    const res = await supabaseFetch(`${BASE}/rest/v1/${TABLE}?select=pick_id,line,latest_line&pick_id=in.(${encodeURIComponent(inList)})`, { headers: h() });
-    if (!res.ok) return { ok: false, status: res.status, body: await res.text().catch(() => '') };
-    existing.push(...((await res.json().catch(() => [])) || []));
+  const trySelect = async (cols) => {
+    const rows = [];
+    for (let i = 0; i < ids.length; i += chunkSize) {
+      const chunk = ids.slice(i, i + chunkSize);
+      const inList = chunk.map((x) => '"' + String(x).replace(/"/g, '') + '"').join(',');
+      const res = await supabaseFetch(`${BASE}/rest/v1/${TABLE}?select=${cols}&pick_id=in.(${encodeURIComponent(inList)})`, { headers: h() });
+      if (!res.ok) return { ok: false, status: res.status, body: await res.text().catch(() => '') };
+      rows.push(...((await res.json().catch(() => [])) || []));
+    }
+    return { ok: true, rows };
+  };
+  let got = await trySelect(LIVE_SELECT);
+  if (!got.ok && isMissingRescoreColumn(got.status, got.body)) got = await trySelect(LIVE_SELECT_NO_RESCORE);
+  if (!got.ok && (isMissingClvColumn(got.status, got.body) || isMissingContextColumn(got.status, got.body) || isMissingVerdictSideColumn(got.status, got.body))) {
+    got = await trySelect(LIVE_SELECT_CLV);
   }
+  if (!got.ok) return got;
+  existing.push(...got.rows);
+  return { ok: true, rows: existing };
+}
+
+async function writeHistory(rows) {
+  if (!rows.length) return { ok: true };
+  try {
+    const res = await supabaseFetch(`${BASE}/rest/v1/${HISTORY_TABLE}`, {
+      method: 'POST', headers: { ...h(), Prefer: 'return=minimal' }, body: JSON.stringify(rows),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      if (!isMissingHistoryTable(res.status, body)) {
+        console.warn('[nba prop-log] history write failed:', res.status, body);
+      }
+      return { ok: false, status: res.status, body };
+    }
+    return { ok: true };
+  } catch (e) {
+    console.warn('[nba prop-log] history write error:', writeErrorMessage(e));
+    return { ok: false, error: writeErrorMessage(e) };
+  }
+}
+
+function historyRow(pickId, date, kind, reason, src) {
+  return {
+    pick_id: pickId,
+    date: date || null,
+    kind,
+    reason: reason || null,
+    side: src.side || null,
+    line: src.line != null ? Number(src.line) : null,
+    latest_line: src.latest_line != null ? Number(src.latest_line) : (src.line != null ? Number(src.line) : null),
+    projection: src.projection != null ? Number(src.projection) : null,
+    verdict: normalizeVerdict(src.verdict),
+    verdict_side: normalizeSide(src.verdict_side || src.verdictSide || src.side),
+    injury_status: src.injury_status || src.injuryStatus || null,
+    teammates_out: src.teammates_out || src.teammatesOut || null,
+    payload: {
+      verdict_reason: src.verdict_reason || src.verdictReason || null,
+      tier: src.tier || null,
+    },
+  };
+}
+
+function livePatchFromPick(p, existing, now, reasons, state) {
+  const row = toLogRow(p, state);
+  const patch = {
+    verdict: row.verdict,
+    projection: row.projection,
+    tier: row.tier,
+    signals: row.signals,
+  };
+  if (state.withVerdictSide && row.verdict_side !== undefined) patch.verdict_side = row.verdict_side;
+  if (state.withContext) {
+    for (const col of CONTEXT_COLUMNS) if (col in row) patch[col] = row[col];
+  }
+  if (state.withClv && p.line != null) {
+    patch.latest_line = Number(p.line);
+    patch.line_updated_at = now;
+  }
+  if (state.withRescore) {
+    if (existing.opening_verdict == null && existing.verdict) patch.opening_verdict = existing.verdict;
+    if (existing.opening_projection == null && existing.projection != null) patch.opening_projection = existing.projection;
+    patch.rescored_at = now;
+    patch.rescore_reason = reasons.length ? reasons.join(',') : 'refresh';
+    patch.superseded = false;
+  }
+  return patch;
+}
+
+async function patchPickLive(pickId, patch, state) {
+  const attempt = async (body) => {
+    const pr = await supabaseFetch(`${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(pickId)}`, {
+      method: 'PATCH', headers: { ...h(), Prefer: 'return=minimal' },
+      body: JSON.stringify(body),
+    });
+    return { ok: pr.ok, status: pr.status, body: pr.ok ? '' : await pr.text().catch(() => '') };
+  };
+  let body = { ...patch };
+  for (let i = 0; i < 6; i++) {
+    const r = await attempt(body);
+    if (r.ok) return r;
+    if (state.withRescore && isMissingRescoreColumn(r.status, r.body)) {
+      state.withRescore = false;
+      for (const col of RESCORE_COLUMNS) delete body[col];
+      continue;
+    }
+    if (state.withContext && isMissingContextColumn(r.status, r.body)) {
+      state.withContext = false;
+      for (const col of CONTEXT_COLUMNS) delete body[col];
+      continue;
+    }
+    if (state.withClv && isMissingClvColumn(r.status, r.body)) {
+      state.withClv = false;
+      delete body.latest_line;
+      delete body.line_updated_at;
+      continue;
+    }
+    if (state.withVerdictSide && isMissingVerdictSideColumn(r.status, r.body)) {
+      state.withVerdictSide = false;
+      delete body.verdict_side;
+      continue;
+    }
+    return r;
+  }
+  return { ok: false, status: 500, body: 'rescore patch retries exhausted' };
+}
+
+// First capture keeps the OPENING line in `line` (ignore-duplicates never overwrites it).
+// Re-analyses rewrite the live verdict / projection / injury context on ungraded rows
+// so the log matches the board, while `line` and `side` stay the opening values the
+// nightly grader settles. Material changes are also written to nba_prop_log_history.
+export async function refreshLoggedPicks(picks, { withClv = true, withContext = true, withVerdict = true, withVerdictSide = true, withRescore = true } = {}) {
+  const ids = (picks || []).map((p) => p.pickId).filter(Boolean);
+  if (!ids.length) return { ok: true, updated: 0, rescored: 0, material: [] };
+  const got = await readExistingPicks(ids);
+  if (!got.ok) return got;
   const byId = {};
-  for (const e of existing) byId[e.pick_id] = e;
+  for (const e of got.rows) byId[e.pick_id] = e;
   const now = new Date().toISOString();
+  const state = { withClv, withContext, withVerdict, withVerdictSide, withRescore };
   const pending = [];
+  const history = [];
+  const material = [];
   for (const p of picks) {
     const e = byId[p.pickId];
-    if (!e || p.line == null) continue;
-    // Rows logged before CLV shipped have latest_line NULL. Backfill even when the
-    // live line still equals the opening line; otherwise latest_line stays empty
-    // unless the line later moves.
-    const latestMissing = e.latest_line == null;
-    const cur = e.latest_line != null ? Number(e.latest_line) : (e.line != null ? Number(e.line) : null);
-    if (!latestMissing && cur != null && Math.abs(cur - Number(p.line)) < 1e-9) continue;
-    pending.push(p);
+    if (!e) continue;
+    if (e.result) continue;
+    const reasons = materialChangeReasons(e, p);
+    const latestMissing = state.withClv && e.latest_line == null && p.line != null;
+    if (!liveFieldsDiffer(e, p) && !latestMissing) continue;
+    pending.push({ p, e, reasons });
+    if (reasons.length) {
+      material.push({ pickId: p.pickId, reasons, player: p.player, market: p.market, side: p.side });
+      history.push(historyRow(p.pickId, p.date || e.date, 'rescore', reasons.join(','), {
+        ...p, latest_line: p.line, injury_status: injuryStatusOf(p), teammates_out: teammatesOutOf(p),
+      }));
+    }
   }
   let updated = 0;
-  for (const p of pending) {
-    const pr = await supabaseFetch(`${BASE}/rest/v1/${TABLE}?pick_id=eq.${encodeURIComponent(p.pickId)}`, {
-      method: 'PATCH', headers: { ...h(), Prefer: 'return=minimal' },
-      body: JSON.stringify({ latest_line: Number(p.line), line_updated_at: now }),
+  let failed = null;
+  await mapPool(pending, RESCORE_CONCURRENCY, async ({ p, e, reasons }) => {
+    if (failed) return;
+    const patch = livePatchFromPick(p, e, now, reasons, state);
+    if (!state.withVerdict) delete patch.verdict;
+    const r = await patchPickLive(p.pickId, patch, state);
+    if (!r.ok) failed = r;
+    else updated++;
+  });
+  if (failed) return { ok: false, status: failed.status, body: failed.body, updated };
+  if (history.length) await writeHistory(history);
+
+  // Picks that disappeared from the slate (side flip, line pulled, player dropped)
+  // stay on the opening line/side for grading, but the live verdict is pulled.
+  const dates = [...new Set((picks || []).map((p) => p.date).filter(Boolean))];
+  let superseded = 0;
+  for (const date of dates) {
+    const liveIds = new Set(picks.filter((p) => p.date === date).map((p) => p.pickId));
+    const q = await readAll(`select=pick_id,date,player,market,side,line,latest_line,verdict,projection,result,injury_status,teammates_out&date=eq.${encodeURIComponent(date)}&result=is.null&order=pick_id.asc`);
+    if (!q.ok) continue;
+    const missing = q.rows.filter((r) => r && r.pick_id && !liveIds.has(r.pick_id) && normalizeVerdict(r.verdict) !== 'AVOID');
+    await mapPool(missing, RESCORE_CONCURRENCY, async (r) => {
+      const patch = {
+        verdict: 'AVOID',
+        verdict_reason: 'No longer on the live slate',
+      };
+      if (state.withRescore) {
+        patch.rescored_at = now;
+        patch.rescore_reason = 'missing_from_slate';
+        patch.superseded = true;
+        if (r.verdict) patch.opening_verdict = r.verdict;
+        if (r.projection != null) patch.opening_projection = r.projection;
+      }
+      const pr = await patchPickLive(r.pick_id, patch, state);
+      if (pr.ok) superseded++;
     });
-    if (!pr.ok) return { ok: false, status: pr.status, body: await pr.text().catch(() => '') };
-    updated++;
+    if (missing.length) {
+      await writeHistory(missing.map((r) => historyRow(r.pick_id, date, 'rescore', 'missing_from_slate', { ...r, verdict: 'AVOID' })));
+      material.push(...missing.map((r) => ({ pickId: r.pick_id, reasons: ['missing_from_slate'], player: r.player, market: r.market, side: r.side })));
+    }
   }
-  return { ok: true, updated };
+  return { ok: true, updated, rescored: pending.length, superseded, material };
+}
+
+// Back-compat name used by older comments / tests that only cared about CLV.
+async function updateLatestLines(picks) {
+  return refreshLoggedPicks(picks);
 }
 
 export async function logPicks(picks) {
   if (!logConfigured() || !picks || !picks.length) return 0;
   const nowIso = new Date().toISOString();
-  const state = { withContext: true, withClv: true, withVerdict: true, withVerdictSide: true };
+  const state = { withContext: true, withClv: true, withVerdict: true, withVerdictSide: true, withRescore: true };
   const build = () => {
     let rows = picks.map((p) => toLogRow(p, state));
     if (state.withClv) {
       rows = rows.map((row, i) => ({ ...row, latest_line: picks[i].line != null ? picks[i].line : null, line_updated_at: nowIso }));
+    }
+    if (state.withRescore) {
+      rows = rows.map((row) => ({
+        ...row,
+        opening_verdict: row.verdict != null ? row.verdict : null,
+        opening_projection: row.projection != null ? row.projection : null,
+        superseded: false,
+      }));
     }
     return rows;
   };
@@ -580,6 +856,8 @@ export async function logPicks(picks) {
       state.withContext = false;
     } else if (state.withClv && isMissingClvColumn(r.status, r.body)) {
       state.withClv = false;
+    } else if (state.withRescore && isMissingRescoreColumn(r.status, r.body)) {
+      state.withRescore = false;
     } else if (state.withVerdict && state.withVerdictSide && rows.some((x) => 'verdict_side' in x) && isMissingVerdictSideColumn(r.status, r.body)) {
       console.warn('[nba prop-log] verdict_side column missing on nba_prop_log; writing verdict without verdict_side. '
         + 'Apply supabase/migrations/20261222_nba_prop_log_verdict_side.sql to save the side each verdict applies to.');
@@ -596,12 +874,12 @@ export async function logPicks(picks) {
     r = await postRowsChunked(rows);
   }
   if (!r.ok) throw new Error(`prop-log write ${r.status}: ${r.body}`);
-  if (state.withClv) {
-    try {
-      const u = await updateLatestLines(picks);
-      if (!u.ok && !isMissingClvColumn(u.status, u.body)) console.warn('[nba prop-log] latest_line update failed:', u.status, u.body);
-    } catch (e) { console.warn('[nba prop-log] latest_line update error:', writeErrorMessage(e)); }
-  }
+  try {
+    const u = await refreshLoggedPicks(picks, state);
+    if (!u.ok && !isMissingClvColumn(u.status, u.body) && !isMissingRescoreColumn(u.status, u.body)) {
+      console.warn('[nba prop-log] live rescore failed:', u.status, u.body);
+    }
+  } catch (e) { console.warn('[nba prop-log] live rescore error:', writeErrorMessage(e)); }
   return rows.length;
 }
 
@@ -871,4 +1149,4 @@ export function groupGradedByContext(rows) {
   return out;
 }
 
-export default { logConfigured, logPicks, readGradedHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext };
+export default { logConfigured, logPicks, refreshLoggedPicks, readGradedHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext, materialChangeReasons, teammatesOutKey, LINE_MOVE_POINTS };

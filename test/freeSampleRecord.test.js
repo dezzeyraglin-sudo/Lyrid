@@ -59,7 +59,7 @@ test('nbaPlaysFromAnalysis excludes AVOID verdict/action candidates even when is
       {
         date: '2026-12-18', player: 'Third Pick', playerId: '203', team: 'BOS', opponent: 'NYK',
         market: 'rebounds', side: 'under', lean: 'under', line: 7.5, projection: 5.8,
-        edge: 0.11, tier: 'LEAN', engineTier: 'LEAN', isBet: true,
+        edge: 0.11, tier: 'STRONG', engineTier: 'STRONG', isBet: true,
         verdict: 'TAKE',
       },
     ],
