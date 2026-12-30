@@ -30,6 +30,14 @@
       "schedule": "0 18 * * *"
     },
     {
+      "path": "/api/cron/nba-rescan",
+      "schedule": "*/30 18-23 * * *"
+    },
+    {
+      "path": "/api/cron/nba-rescan",
+      "schedule": "*/30 0-5 * * *"
+    },
+    {
       "path": "/api/cron/x-backup-post",
       "schedule": "30 17 * * *"
     },

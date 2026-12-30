@@ -7,9 +7,10 @@
 // endpoints the boards call (api/nba/analyze.js, api/nfl/slate.js) in-process
 // and keeps only the picks those engines themselves mark as bets.
 //
-//   NBA  -> candidates[] where isBet === true (LEAN+ and not demoted by the
-//           calibration / base-rate guardrail). Ranked STRONG before LEAN,
-//           then by edge. NBA leads the digest and fills up to MAX_PLAYS.
+//   NBA  -> candidates[] whose live verdict is TAKE, engine tier is STRONG
+//           (TAKE-level, never a LEAN row), and the player is not Questionable /
+//           Doubtful / Out. Ranked by edge. NBA leads the digest and fills up
+//           to MAX_PLAYS.
 //   NFL  -> picks[] where featured.ok === true (the board's single "Proven Edge"
 //           rule). NFL tier_candidate tiers are NOT used: graded NFL tiers ran
 //           ~33% and the board itself says only the featured rule is validated.
@@ -32,7 +33,36 @@ const NBA_MARKET_LABEL = {
   points: 'Points', rebounds: 'Rebounds', assists: 'Assists', pra: 'Pts+Reb+Ast',
   pts_rebs: 'Pts+Reb', pts_asts: 'Pts+Ast', rebs_asts: 'Reb+Ast', threes: '3-Pointers',
 };
-const NBA_TIER_RANK = { STRONG: 0, LEAN: 1 };
+const BLOCKED_INJURY = /^(out|doubtful|questionable|gtd|day-to-day|day to day|dtd)\b/i;
+
+export function isDigestInjuryBlocked(c) {
+  if (!c) return false;
+  if (c.listedOut === true || c.listedDoubtful === true) return true;
+  const bits = [c.injuryStatus, c.designation, c.injuryFlag, c.availability && c.availability.status]
+    .map((x) => String(x || '').trim())
+    .filter(Boolean);
+  return bits.some((s) => BLOCKED_INJURY.test(s) || /^(out|doubtful|questionable)$/i.test(s));
+}
+
+export function isPublishedNbaTake(c) {
+  if (!c || c.isBet !== true || isAvoidCandidate(c) || isDigestInjuryBlocked(c)) return false;
+  const verdict = String(c.verdict || '').trim().toUpperCase();
+  if (verdict && verdict !== 'TAKE') return false;
+  const tier = String(c.engineTier || c.tier || '').trim().toUpperCase();
+  if (tier === 'LEAN' || tier === 'PASS' || tier === 'PROVISIONAL') return false;
+  return true;
+}
+
+export function isPublishedDigestPlay(p) {
+  if (!p) return false;
+  if (String(p.sport || '').toUpperCase() !== 'NBA') return true;
+  const tier = String(p.tier || '').trim().toUpperCase();
+  if (tier === 'LEAN') return false;
+  if (isDigestInjuryBlocked(p)) return false;
+  const verdict = String(p.verdict || '').trim().toUpperCase();
+  if (verdict && verdict !== 'TAKE') return false;
+  return true;
+}
 
 export function chicagoDate(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -84,14 +114,9 @@ export function isAvoidCandidate(c) {
 
 export function nbaPlaysFromAnalysis(out) {
   const cands = Array.isArray(out?.candidates) ? out.candidates : [];
-  const bets = cands.filter(c => c && c.isBet === true && !isAvoidCandidate(c) && c.player && c.line != null &&
+  const bets = cands.filter(c => c && isPublishedNbaTake(c) && c.player && c.line != null &&
     String(c.lean || c.side || '').toLowerCase() !== 'pass');
-  bets.sort((a, b) => {
-    const ta = NBA_TIER_RANK[String(a.engineTier || a.tier || '').toUpperCase()] ?? 5;
-    const tb = NBA_TIER_RANK[String(b.engineTier || b.tier || '').toUpperCase()] ?? 5;
-    if (ta !== tb) return ta - tb;
-    return (Number(b.edge) || 0) - (Number(a.edge) || 0);
-  });
+  bets.sort((a, b) => (Number(b.edge) || 0) - (Number(a.edge) || 0));
   const pairs = bets.map(c => {
     const sideLower = String(c.lean && c.lean !== 'pass' ? c.lean : c.side || '').toLowerCase();
     const side = sideLower.toUpperCase();

@@ -23,8 +23,9 @@ function nbaCandidate(player, line, extras = {}) {
     line,
     projection: line - 3,
     edge: extras.edge ?? 0.12,
-    tier: extras.tier || 'LEAN',
-    engineTier: extras.tier || 'LEAN',
+    tier: extras.tier || 'STRONG',
+    engineTier: extras.tier || 'STRONG',
+    verdict: extras.verdict || 'TAKE',
     isBet: true,
     calibration: { liveRate: 0.60, n: 70 },
     ...extras,
@@ -152,9 +153,9 @@ test('daily Discord digest embed contains NBA picks and no NFL picks', async () 
 
 test('digest embed drops NFL even if a mixed play list is passed in', () => {
   const payload = digestEmbed([
-    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Derik Queen vs BKN', lean: 'UNDER 17', tier: 'LEAN', confidence: 60, sample_n: 70 },
+    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Derik Queen vs BKN', lean: 'UNDER 17', tier: 'STRONG', confidence: 60, sample_n: 70 },
     { sport: 'NFL', market: 'Rushing Yards', matchup: 'Chase Brown vs IND', lean: 'UNDER 53.5', tier: 'PROVEN EDGE' },
-    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Jeremiah Fears vs BKN', lean: 'UNDER 19.5', tier: 'LEAN', confidence: 60, sample_n: 70 },
+    { sport: 'NBA', market: 'Pts+Reb', matchup: 'Jeremiah Fears vs BKN', lean: 'UNDER 19.5', tier: 'STRONG', confidence: 60, sample_n: 70 },
   ], DATE);
   const text = JSON.stringify(payload);
   assert.equal(payload.embeds[0].fields.length, 2);

@@ -26,6 +26,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { buildServerDigest } from '../_lib/digest/serverDigest.js';
 import { filterPublishedPlays } from '../_lib/digest/publishedSports.js';
+import { isPublishedDigestPlay } from '../_lib/digest/serverDigest.js';
 import { lockFreeSamples } from '../_lib/freeSampleLog.js';
 import { recordDigestPost } from '../_lib/discord/topSignals.js';
 
@@ -49,8 +50,8 @@ function log(event, data = {}) {
   console.log('[post-digest]', JSON.stringify({ event, ...data }));
 }
 
-export function digestEmbed(plays, dateStr) {
-  const fields = filterPublishedPlays(plays).slice(0, 8).map(p => {
+export function digestEmbed(plays, dateStr, opts = {}) {
+  const fields = filterPublishedPlays(plays).filter(isPublishedDigestPlay).slice(0, 8).map(p => {
     const tier = String(p.tier || '').toLowerCase();
     const hit = (p.confidence != null && p.confidence !== '')
       ? `${p.confidence}%${p.sample_n ? ` (n=${p.sample_n})` : ''}` : '';
@@ -64,8 +65,8 @@ export function digestEmbed(plays, dateStr) {
   return {
     username: 'Lyrid Signals',
     embeds: [{
-      title: `Lyrid — Today's Top Signals${dateStr ? ` · ${dateStr}` : ''}`,
-      description: 'The strongest plays our models are surfacing right now.',
+      title: `${opts.titlePrefix || ''}Lyrid — Today's Top Signals${dateStr ? ` · ${dateStr}` : ''}`,
+      description: opts.description || 'The strongest plays our models are surfacing right now.',
       url: 'https://lyrid.app',
       color: TIER_COLOR.platinum,
       fields,
@@ -76,12 +77,14 @@ export function digestEmbed(plays, dateStr) {
 }
 
 async function postDiscord(url, plays, date) {
-  const r = await fetch(url, {
+  const waitUrl = String(url).includes('?') ? `${url}&wait=true` : `${url}?wait=true`;
+  const r = await fetch(waitUrl, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(digestEmbed(plays, date))
   });
   if (!r.ok) throw new Error(`discord ${r.status}`);
-  return true;
+  const body = await r.json().catch(() => null);
+  return { ok: true, messageId: body && body.id ? String(body.id) : null };
 }
 async function postZapier(url, plays, date) {
   const r = await fetch(url, {
@@ -103,6 +106,7 @@ export function chicagoNow(now = new Date()) {
 
 function sanitizeCached(plays) {
   return filterPublishedPlays(plays).filter(p => p && p.matchup && p.lean &&
+    isPublishedDigestPlay(p) &&
     !BANNED.test([p.lean, p.matchup, p.tier, p.market].filter(Boolean).join(' ')));
 }
 
@@ -151,7 +155,7 @@ export default async function handler(req, res) {
   if (!plays.length) {
     try {
       generated = await buildServerDigest({ date });
-      plays = filterPublishedPlays(generated.plays);
+      plays = filterPublishedPlays(generated.plays).filter(isPublishedDigestPlay);
       if (plays.length) source = 'generated';
     } catch (e) {
       generated = { error: String(e?.message || e), sports: {} };
@@ -209,8 +213,12 @@ export default async function handler(req, res) {
   if (E.zap)     jobs.push(['facebook', postZapier(E.zap, plays, date)]);
   const settled = await Promise.allSettled(jobs.map(([, p]) => p));
   const channels = {};
+  let discordMessageId = null;
   settled.forEach((s, i) => {
     channels[jobs[i][0]] = s.status === 'fulfilled' ? 'sent' : `failed: ${s.reason?.message || 'error'}`;
+    if (jobs[i][0] === 'discord' && s.status === 'fulfilled' && s.value && s.value.messageId) {
+      discordMessageId = s.value.messageId;
+    }
   });
 
   const anySent = Object.values(channels).some(v => v === 'sent');
@@ -224,7 +232,7 @@ export default async function handler(req, res) {
   // results wrap-up can grade these exact plays. Best-effort: never affects the post.
   let digestRecorded = null;
   if (channels.discord === 'sent') {
-    const rec = await recordDigestPost({ date, source, plays });
+    const rec = await recordDigestPost({ date, source, plays, messageId: discordMessageId });
     digestRecorded = rec.ok ? true : false;
     if (!rec.ok) log('digest_record_failed', { date, error: rec.error, table_missing: rec.missing || undefined });
   }

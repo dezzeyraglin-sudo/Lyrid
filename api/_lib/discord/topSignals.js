@@ -163,20 +163,76 @@ export function isMissingTable(status, text) {
 }
 
 // Called by post-digest after Discord accepted the post. Never throws.
-export async function recordDigestPost({ date, source, plays, env = process.env, fetchImpl = fetch } = {}) {
-  const c = cfg(env);
-  if (!c.ok || !date) return { ok: false, error: 'not_configured' };
-  const shown = (Array.isArray(plays) ? plays : []).slice(0, DIGEST_MAX_PLAYS).map(p => {
+export function digestPlaySnapshot(plays) {
+  return (Array.isArray(plays) ? plays : []).slice(0, DIGEST_MAX_PLAYS).map(p => {
     const o = {};
     for (const k of ['sport', 'market', 'matchup', 'lean', 'tier', 'confidence', 'sample_n']) if (p && p[k] !== undefined) o[k] = p[k];
     return o;
   });
+}
+
+export function digestPlayKey(p) {
+  return [p && p.sport, p && p.market, p && p.matchup, p && p.lean].map(x => String(x || '').toLowerCase()).join('|');
+}
+
+export async function recordDigestPost({ date, source, plays, messageId = null, env = process.env, fetchImpl = fetch } = {}) {
+  const c = cfg(env);
+  if (!c.ok || !date) return { ok: false, error: 'not_configured' };
+  const shown = digestPlaySnapshot(plays);
+  const row = { date, source: source || null, plays: shown, original_plays: shown };
+  if (messageId) row.message_id = String(messageId);
   try {
-    const res = await fetchImpl(c.base + '/rest/v1/' + DIGEST_TABLE + '?on_conflict=date', {
+    const post = async (body) => fetchImpl(c.base + '/rest/v1/' + DIGEST_TABLE + '?on_conflict=date', {
       method: 'POST',
       headers: hdr(c.key, { Prefer: 'resolution=ignore-duplicates,return=minimal' }),
-      body: JSON.stringify([{ date, source: source || null, plays: shown }]),
+      body: JSON.stringify([body]),
     });
+    let res = await post(row);
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      if (/message_id|original_plays|corrections|updated_at|PGRST204|42703/i.test(txt)) {
+        res = await post({ date, source: source || null, plays: shown });
+      } else {
+        return { ok: false, missing: isMissingTable(res.status, txt), error: res.status + ' ' + txt.slice(0, 200) };
+      }
+    }
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      return { ok: false, missing: isMissingTable(res.status, txt), error: res.status + ' ' + txt.slice(0, 200) };
+    }
+    return { ok: true, plays: shown.length };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+export async function updateDigestPost({ date, plays, correction, env = process.env, fetchImpl = fetch } = {}) {
+  const c = cfg(env);
+  if (!c.ok || !date) return { ok: false, error: 'not_configured' };
+  const shown = digestPlaySnapshot(plays);
+  try {
+    const current = await readDigestPost(date, { env, fetchImpl });
+    const corrections = Array.isArray(current.corrections) ? current.corrections.slice() : [];
+    if (correction) corrections.push(correction);
+    const body = {
+      plays: shown,
+      corrections,
+      updated_at: new Date().toISOString(),
+    };
+    const patch = async (payload) => fetchImpl(c.base + '/rest/v1/' + DIGEST_TABLE + '?date=eq.' + encodeURIComponent(date), {
+      method: 'PATCH',
+      headers: hdr(c.key, { Prefer: 'return=minimal' }),
+      body: JSON.stringify(payload),
+    });
+    let res = await patch(body);
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      if (/corrections|updated_at|PGRST204|42703/i.test(txt)) {
+        res = await patch({ plays: shown });
+      } else {
+        return { ok: false, missing: isMissingTable(res.status, txt), error: res.status + ' ' + txt.slice(0, 200) };
+      }
+    }
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
       return { ok: false, missing: isMissingTable(res.status, txt), error: res.status + ' ' + txt.slice(0, 200) };
@@ -191,8 +247,17 @@ export async function recordDigestPost({ date, source, plays, env = process.env,
 export async function readDigestPost(date, { env = process.env, fetchImpl = fetch } = {}) {
   const c = cfg(env);
   if (!c.ok) return { status: 'unavailable', error: 'not_configured' };
+  const read = async (cols) => fetchImpl(c.base + '/rest/v1/' + DIGEST_TABLE + '?select=' + cols + '&date=eq.' + encodeURIComponent(date), { headers: hdr(c.key) });
   try {
-    const res = await fetchImpl(c.base + '/rest/v1/' + DIGEST_TABLE + '?select=date,source,plays,posted_at&date=eq.' + encodeURIComponent(date), { headers: hdr(c.key) });
+    let res = await read('date,source,plays,posted_at,message_id,original_plays,corrections,updated_at');
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      if (/message_id|original_plays|corrections|updated_at|PGRST204|42703/i.test(txt)) {
+        res = await read('date,source,plays,posted_at');
+      } else {
+        return { status: 'unavailable', missing: isMissingTable(res.status, txt), error: res.status + ' ' + txt.slice(0, 200) };
+      }
+    }
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
       return { status: 'unavailable', missing: isMissingTable(res.status, txt), error: res.status + ' ' + txt.slice(0, 200) };
@@ -200,7 +265,14 @@ export async function readDigestPost(date, { env = process.env, fetchImpl = fetc
     const rows = await res.json().catch(() => null);
     if (!Array.isArray(rows)) return { status: 'unavailable', error: 'bad_json' };
     if (!rows.length) return { status: 'none' };
-    return { status: 'recorded', plays: Array.isArray(rows[0].plays) ? rows[0].plays : [], source: rows[0].source || null };
+    return {
+      status: 'recorded',
+      plays: Array.isArray(rows[0].plays) ? rows[0].plays : [],
+      source: rows[0].source || null,
+      messageId: rows[0].message_id || null,
+      originalPlays: Array.isArray(rows[0].original_plays) ? rows[0].original_plays : (Array.isArray(rows[0].plays) ? rows[0].plays : []),
+      corrections: Array.isArray(rows[0].corrections) ? rows[0].corrections : [],
+    };
   } catch (e) {
     return { status: 'unavailable', error: String((e && e.message) || e) };
   }
