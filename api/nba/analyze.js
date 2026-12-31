@@ -40,6 +40,12 @@ import {
 } from '../_lib/nba/injurySnapshot.js';
 import { buildVariantReads, LIVE_VARIANT } from '../_lib/nba/variantReads.js';
 import { MARKET_CALIBRATION_VERSION } from '../_lib/nba/nbaMarketCalibration.config.js';
+import {
+  applyFunnelPromotions,
+  evaluateDemotion,
+  readPromotionHistory,
+  readOpeningLines,
+} from '../_lib/nba/funnelPromotion.js';
 
 // America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
 export function todayISO(now = new Date()) { return chicagoDateISO(now); }
@@ -285,6 +291,7 @@ export async function analyzeSlate(io) {
     bbrefAdv, bbrefTeams, fetchGameLog, shotZoneIndex = null,
     gradedHistory = null, seasonStart = null, isPlayoffs = false,
     confirmedStarters = null, injurySnapshot = null,
+    openingLines = null, promotionDemotion = null,
   } = io;
 
   const snapshot = injurySnapshot || buildInjurySnapshot({
@@ -596,6 +603,13 @@ export async function analyzeSlate(io) {
       injurySnapshotAt: snapshot.capturedAt,
     }));
   }
+  const promotionOpts = {
+    snapshot,
+    openingLines: openingLines || {},
+    demotion: promotionDemotion || { demoted: {} },
+  };
+  slateOut = applyFunnelPromotions(slateOut, promotionOpts);
+  candOut = applyFunnelPromotions(candOut, promotionOpts);
   const verdictBoard = buildVerdictBoard(slateOut);
   // One best market per player on the ranked board lists (playerCards keep every market).
   for (const k of ['take', 'lean']) verdictBoard[k] = dedupeBestPerPlayer(verdictBoard[k]);
@@ -626,6 +640,7 @@ export async function analyzeSlate(io) {
     injurySnapshot: snapshotStamp(snapshot),
     liveVariant: LIVE_VARIANT,
     marketCalibrationVersion: MARKET_CALIBRATION_VERSION,
+    promotionDemotion: promotionDemotion || { demoted: {} },
   };
 }
 
@@ -694,12 +709,18 @@ export default async function handler(req, res) {
       console.warn('[nba injury-snapshot] persist skipped:', (e && e.message) || e);
     }
 
+    const [openingLines, promotionHistory] = await Promise.all([
+      readOpeningLines(date).catch(() => ({})),
+      readPromotionHistory({}).catch(() => []),
+    ]);
+    const promotionDemotion = evaluateDemotion(promotionHistory);
+
     const out = await analyzeSlate({
       date, season, props, schedule, rosterIndex, injuryIdx,
       bbrefAdv: advPack.byKey, bbrefTeams,
       fetchGameLog: espn.fetchPlayerGameLog,
       shotZoneIndex, gradedHistory, seasonStart, confirmedStarters,
-      injurySnapshot,
+      injurySnapshot, openingLines, promotionDemotion,
     });
 
     // first-capture: log the full analyzed slate (TAKE / LEAN / AVOID) so the nightly
