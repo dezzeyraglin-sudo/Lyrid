@@ -21,6 +21,11 @@
 //     logged_at timestamptz default now(), graded_at timestamptz,
 //     opening_verdict, opening_projection, rescored_at, rescore_reason, superseded
 //       -- live rescore columns (supabase/migrations/20261230_nba_prop_log_rescore.sql)
+//     opening_result, locked_result
+//       -- dual grades (supabase/migrations/20261231_nba_prop_log_dual_grades.sql)
+//       -- opening_result: opening line + opening side
+//       -- locked_result: last pre-tip line + side (locked_*, else history, else opening)
+//       -- result: public alias of locked_result (backward compatible)
 //     );
 //   nba_prop_log_history stores opening + material rescore snapshots.
 //   create index if not exists nba_prop_log_grade on nba_prop_log (date, result);
@@ -87,6 +92,7 @@ export const PHASE1_COLUMNS = [
 export const LOCK_COLUMNS = [
   'locked_at', 'locked_verdict', 'locked_projection', 'locked_line', 'locked_verdict_side',
 ];
+export const GRADE_COLUMNS = ['opening_result', 'locked_result'];
 export const LINE_MOVE_POINTS = 1;
 const HISTORY_TABLE = 'nba_prop_log_history';
 export const RESCORE_CONCURRENCY = 8;
@@ -518,6 +524,16 @@ export function isMissingLockColumn(status, body) {
     || /42703|PGRST204|does not exist|schema cache/i.test(s);
   if (!((status === 400 || status === 404) && missing)) return false;
   return LOCK_COLUMNS.some((col) => new RegExp(col, 'i').test(s));
+}
+
+export function isMissingGradeColumn(status, body) {
+  const s = String(body || '');
+  let code = null;
+  try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
+  const missing = code === '42703' || code === 'PGRST204'
+    || /42703|PGRST204|does not exist|schema cache/i.test(s);
+  if (!((status === 400 || status === 404) && missing)) return false;
+  return GRADE_COLUMNS.some((col) => new RegExp(col, 'i').test(s));
 }
 
 export function teammatesOutKey(list) {
@@ -1091,8 +1107,11 @@ export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) 
     }
     return { ok: true, rows };
   };
-  let got = await readCols('pick_id,date,game_id,market,side,regime,signals,result,line,latest_line,actual,verdict,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side');
-  if (!got.ok && isMissingLockColumn(got.status, got.body)) {
+  let got = await readCols('pick_id,date,game_id,market,side,regime,signals,result,opening_result,locked_result,line,latest_line,actual,verdict,verdict_side,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side');
+  if (!got.ok && isMissingGradeColumn(got.status, got.body)) {
+    got = await readCols('pick_id,date,game_id,market,side,regime,signals,result,line,latest_line,actual,verdict,verdict_side,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side');
+  }
+  if (!got.ok && (isMissingLockColumn(got.status, got.body) || isMissingGradeColumn(got.status, got.body))) {
     got = await readCols('pick_id,date,game_id,market,side,regime,signals,result,line,latest_line,actual,verdict,projection,opening_verdict,opening_projection,rescored_at');
   }
   if (!got.ok && isMissingVerdictColumn(got.status, got.body)) {
@@ -1100,16 +1119,24 @@ export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) 
   }
   if (!got.ok) return [];
   const overlaid = await overlayPretipReads(got.rows);
+  // Calibration / public bet-board feed uses the locked pre-tip grade and line.
   return overlaid.filter(isBetLogRow).map((r) => ({
-    market: r.market, side: r.side, regime: r.regime || 'settled', signalsFired: r.signals || [],
-    result: r.result, line: r.line != null ? Number(r.line) : null, actual: r.actual != null ? Number(r.actual) : null,
+    market: r.market,
+    side: lockedGradeSide(r) || r.side,
+    regime: r.regime || 'settled',
+    signalsFired: r.signals || [],
+    result: publicGrade(r),
+    opening_result: r.opening_result || null,
+    locked_result: r.locked_result || publicGrade(r),
+    line: pretipGradeLine(r),
+    actual: r.actual != null ? Number(r.actual) : null,
     verdict: normalizeVerdict(r.verdict),
   }));
 }
 
 // Columns the nightly grader needs. `player` is the name fallback when player_id
 // misses the box (readUngraded used to omit it, so that fallback never ran).
-const UNGRADED_COLUMNS = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,verdict,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,analysis_context';
+const UNGRADED_COLUMNS = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,verdict,verdict_side,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side,analysis_context';
 const UNGRADED_COLUMNS_NO_CONTEXT = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,verdict,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_line';
 // pick_id is the primary key. Offset pages are not stable without this order:
 // PostgREST's default 1000-row cap would skip or repeat rows, and a retry of a
@@ -1129,12 +1156,27 @@ export async function readUngraded(dates) {
   return legacy.ok ? legacy.rows : [];
 }
 
-function gradeFields(result, actual) {
-  return {
-    result,
+function normalizeGrades(resultOrGrades) {
+  if (resultOrGrades && typeof resultOrGrades === 'object') {
+    const locked = resultOrGrades.locked_result || resultOrGrades.result || null;
+    const opening = resultOrGrades.opening_result != null ? resultOrGrades.opening_result : locked;
+    return { result: locked, opening_result: opening, locked_result: locked };
+  }
+  return { result: resultOrGrades, opening_result: resultOrGrades, locked_result: resultOrGrades };
+}
+
+function gradeFields(resultOrGrades, actual, { withDual = true } = {}) {
+  const grades = normalizeGrades(resultOrGrades);
+  const body = {
+    result: grades.result,
     actual: actual != null ? actual : null,
     graded_at: new Date().toISOString(),
   };
+  if (withDual) {
+    body.opening_result = grades.opening_result;
+    body.locked_result = grades.locked_result;
+  }
+  return body;
 }
 
 function pickUrl(pickId) {
@@ -1150,16 +1192,33 @@ async function patchPick(pickId, body) {
 
 export async function gradeOne(pickId, result, actual) {
   if (!logConfigured()) return false;
-  const res = await patchPick(pickId, gradeFields(result, actual));
+  const withDual = await patchPick(pickId, gradeFields(result, actual, { withDual: true }));
+  if (withDual.ok) return true;
+  const text = await withDual.text().catch(() => '');
+  if (!isMissingGradeColumn(withDual.status, text)) return false;
+  const res = await patchPick(pickId, gradeFields(result, actual, { withDual: false }));
   return res.ok;
 }
 
 // Settle result and postgame role in one PATCH. The same columns as gradeOne
 // plus gradeRoleContext. If that write does not land, retry the result columns
 // alone so a role-logging miss still cannot block the grade.
-export async function gradeSettled(pickId, result, actual, analysisContext, boxPlayer) {
+async function patchGrade(pickId, resultOrGrades, actual, extra = {}) {
+  const dualBody = { ...gradeFields(resultOrGrades, actual, { withDual: true }), ...extra };
+  const res = await patchPick(pickId, dualBody);
+  if (res.ok) return true;
+  const text = await res.text().catch(() => '');
+  if (isMissingGradeColumn(res.status, text)) {
+    const legacy = await patchPick(pickId, { ...gradeFields(resultOrGrades, actual, { withDual: false }), ...extra });
+    if (legacy.ok) return true;
+    const legacyText = await legacy.text().catch(() => '');
+    return { ok: false, status: legacy.status, text: legacyText };
+  }
+  return { ok: false, status: res.status, text };
+}
+
+export async function gradeSettled(pickId, resultOrGrades, actual, analysisContext, boxPlayer) {
   if (!logConfigured() || !pickId) return false;
-  const gradeBody = gradeFields(result, actual);
   let merged = null;
   try {
     const postgame = postgameRoleFacts(boxPlayer, projMinutesFromContext(analysisContext));
@@ -1169,27 +1228,26 @@ export async function gradeSettled(pickId, result, actual, analysisContext, boxP
   }
   if (!merged) {
     try {
-      const res = await patchPick(pickId, gradeBody);
-      return res.ok;
+      const wrote = await patchGrade(pickId, resultOrGrades, actual);
+      return wrote === true;
     } catch (e) {
       console.warn('[nba prop-log] grade write error:', (e && e.message) || e);
       return false;
     }
   }
   try {
-    const res = await patchPick(pickId, { ...gradeBody, analysis_context: merged });
-    if (res.ok) return true;
-    const text = await res.text().catch(() => '');
-    if (!isMissingContextColumn(res.status, text)) {
-      console.warn('[nba prop-log] role postgame write failed:', res.status, text);
+    const wrote = await patchGrade(pickId, resultOrGrades, actual, { analysis_context: merged });
+    if (wrote === true) return true;
+    if (wrote && !isMissingContextColumn(wrote.status, wrote.text) && !isMissingGradeColumn(wrote.status, wrote.text)) {
+      console.warn('[nba prop-log] role postgame write failed:', wrote.status, wrote.text);
     }
-    const retry = await patchPick(pickId, gradeBody);
-    return retry.ok;
+    const retry = await patchGrade(pickId, resultOrGrades, actual);
+    return retry === true;
   } catch (e) {
     console.warn('[nba prop-log] role postgame write error:', (e && e.message) || e);
     try {
-      const retry = await patchPick(pickId, gradeBody);
-      return retry.ok;
+      const retry = await patchGrade(pickId, resultOrGrades, actual);
+      return retry === true;
     } catch (e2) {
       console.warn('[nba prop-log] grade write error:', (e2 && e2.message) || e2);
       return false;
@@ -1247,6 +1305,79 @@ export function gradeSide(side, actual, line) {
   if (actual === line) return 'push';
   const over = actual > line;
   return (side === 'over') === over ? 'win' : 'loss';
+}
+
+// Opening capture: `line` and `side` are never rewritten after first insert.
+export function openingGradeLine(row) {
+  return row && row.line != null ? Number(row.line) : null;
+}
+
+export function openingGradeSide(row) {
+  return normalizeSide(row && row.side);
+}
+
+// Locked pre-tip recommendation. Prefer frozen locked_* fields, then the
+// overlayPretipReads values (history snapshot or opening fallback), then the
+// logged side / pretip line.
+export function lockedGradeSide(row) {
+  if (!row) return null;
+  return normalizeSide(row.locked_verdict_side)
+    || normalizeSide(row.verdict_side)
+    || normalizeSide(row.side);
+}
+
+export function gradeOpening(row, actual) {
+  return gradeSide(openingGradeSide(row), actual, openingGradeLine(row));
+}
+
+export function gradeLocked(row, actual) {
+  return gradeSide(lockedGradeSide(row), actual, pretipGradeLine(row));
+}
+
+// Nightly grader payload. `result` stays the public alias of the locked grade.
+export function gradeLoggedPick(row, actual) {
+  const opening_result = gradeOpening(row, actual);
+  const locked_result = gradeLocked(row, actual);
+  return {
+    opening_result,
+    locked_result,
+    result: locked_result,
+  };
+}
+
+export function voidLoggedPick() {
+  return { opening_result: 'void', locked_result: 'void', result: 'void' };
+}
+
+// Public / default record: locked pre-tip grade. Fall back to `result` for
+// rows graded before the dual-grade columns existed.
+export function publicGrade(row) {
+  if (!row) return null;
+  const locked = String(row.locked_result == null ? '' : row.locked_result).trim().toLowerCase();
+  if (locked) return locked;
+  const res = String(row.result == null ? '' : row.result).trim().toLowerCase();
+  return res || null;
+}
+
+export function openingGrade(row) {
+  if (!row) return null;
+  const opening = String(row.opening_result == null ? '' : row.opening_result).trim().toLowerCase();
+  if (opening) return opening;
+  // Before the dual-grade backfill, recompute from the stored opening line.
+  if (row.actual != null && row.result && row.result !== 'void') {
+    return gradeOpening(row, Number(row.actual));
+  }
+  if (row.result === 'void') return 'void';
+  return null;
+}
+
+export function withPublicGrade(row) {
+  if (!row) return row;
+  return {
+    ...row,
+    result: publicGrade(row),
+    locked_result: row.locked_result != null ? row.locked_result : publicGrade(row),
+  };
 }
 
 // ---------- results wrap-up reads (api/cron/post-nba-results.js) ----------
@@ -1333,17 +1464,25 @@ export function pretipGradeLine(row) {
 // Every logged row for one slate date (graded or not).
 export async function readRowsForDate(date) {
   const q = (cols) => `select=${cols}&date=eq.${encodeURIComponent(date)}&order=pick_id.asc`;
-  const base = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,projection,logged_at,result,actual,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side';
+  const base = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,projection,logged_at,result,opening_result,locked_result,actual,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side';
   const r = await readAll(q(base + ',verdict,verdict_side'));
-  if (r.ok) return { ...r, verdictAvailable: true, rows: await overlayPretipReads(r.rows) };
+  if (r.ok) return { ...r, verdictAvailable: true, rows: (await overlayPretipReads(r.rows)).map(withPublicGrade) };
+  if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {
+    const noDual = await readAll(q('pick_id,date,game_id,player,player_id,market,side,line,latest_line,projection,logged_at,result,actual,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side,verdict,verdict_side'));
+    if (noDual.ok) return { ...noDual, verdictAvailable: true, rows: (await overlayPretipReads(noDual.rows)).map(withPublicGrade) };
+  }
+  if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {
+    const noLock = await readAll(q('pick_id,date,game_id,player,player_id,market,side,line,latest_line,projection,logged_at,result,actual,opening_verdict,opening_projection,rescored_at,verdict,verdict_side'));
+    if (noLock.ok) return { ...noLock, verdictAvailable: true, rows: (await overlayPretipReads(noLock.rows)).map(withPublicGrade) };
+  }
   if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {
     const noSide = await readAll(q('pick_id,date,player,player_id,market,side,line,projection,logged_at,result,actual,verdict'));
-    if (noSide.ok) return { ...noSide, verdictAvailable: true, rows: noSide.rows.map((x) => ({ ...x, verdict_side: x.verdict_side || null })) };
+    if (noSide.ok) return { ...noSide, verdictAvailable: true, rows: noSide.rows.map((x) => withPublicGrade({ ...x, verdict_side: x.verdict_side || null })) };
   }
   // Before the verdict migration is applied, read the legacy columns instead.
   if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {
     const legacy = await readAll(q('pick_id,date,player,player_id,market,side,line,projection,logged_at,result,actual'));
-    if (legacy.ok) return { ...legacy, verdictAvailable: false, rows: legacy.rows.map((x) => ({ ...x, verdict: null })) };
+    if (legacy.ok) return { ...legacy, verdictAvailable: false, rows: legacy.rows.map((x) => withPublicGrade({ ...x, verdict: null })) };
   }
   return { ...r, verdictAvailable: r.ok ? true : undefined };
 }
@@ -1357,7 +1496,30 @@ export function tallyByVerdict(rows) {
     if (!r) continue;
     const t = out[normalizeVerdict(r.verdict) || 'UNKNOWN'];
     t.total++;
-    const res = String(r.result == null ? '' : r.result).trim().toLowerCase();
+    const res = String(publicGrade(r) || '').trim().toLowerCase();
+    if (res === 'win') t.wins++;
+    else if (res === 'loss') t.losses++;
+    else if (res === 'push') t.pushes++;
+    else if (res === 'void') t.voids++;
+    else t.pending++;
+  }
+  for (const v of Object.keys(out)) {
+    const t = out[v];
+    t.record = t.pushes > 0 ? `${t.wins}-${t.losses}-${t.pushes}` : `${t.wins}-${t.losses}`;
+  }
+  return out;
+}
+
+// Audit split using the opening grade and opening verdict. Does not replace
+// the public locked-grade tally.
+export function tallyByOpeningVerdict(rows) {
+  const out = {};
+  for (const v of [...VERDICTS, 'UNKNOWN']) out[v] = { wins: 0, losses: 0, pushes: 0, voids: 0, pending: 0, total: 0 };
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r) continue;
+    const t = out[normalizeVerdict(r.opening_verdict != null ? r.opening_verdict : r.verdict) || 'UNKNOWN'];
+    t.total++;
+    const res = String(openingGrade(r) || '').trim().toLowerCase();
     if (res === 'win') t.wins++;
     else if (res === 'loss') t.losses++;
     else if (res === 'push') t.pushes++;
@@ -1373,12 +1535,15 @@ export function tallyByVerdict(rows) {
 
 // Settled rows (win/loss/push/void) on or before a date, for the rolling record.
 export async function readSettledThrough(date) {
-  const full = await readAll(`select=pick_id,date,game_id,result,verdict,line,latest_line,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
-  if (full.ok) return { ...full, rows: await overlayPretipReads(full.rows) };
-  const noLock = await readAll(`select=pick_id,date,game_id,result,verdict,line,latest_line,projection,opening_verdict,opening_projection,rescored_at&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
-  if (noLock.ok) return { ...noLock, rows: await overlayPretipReads(noLock.rows) };
+  const settled = 'result=in.(win,loss,push,void)';
+  const full = await readAll(`select=pick_id,date,game_id,result,opening_result,locked_result,verdict,verdict_side,line,latest_line,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side&${settled}&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
+  if (full.ok) return { ...full, rows: (await overlayPretipReads(full.rows)).map(withPublicGrade) };
+  const noDual = await readAll(`select=pick_id,date,game_id,result,verdict,line,latest_line,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line&${settled}&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
+  if (noDual.ok) return { ...noDual, rows: (await overlayPretipReads(noDual.rows)).map(withPublicGrade) };
+  const noLock = await readAll(`select=pick_id,date,game_id,result,verdict,line,latest_line,projection,opening_verdict,opening_projection,rescored_at&${settled}&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
+  if (noLock.ok) return { ...noLock, rows: (await overlayPretipReads(noLock.rows)).map(withPublicGrade) };
   if (!/prop-log read (400|404)/.test(full.error || '')) return full;
-  return readAll(`select=date,result&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
+  return readAll(`select=date,result&${settled}&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
 }
 
 // Split graded rows by the stored context columns so later audits can see
@@ -1389,7 +1554,7 @@ export function groupGradedByContext(rows) {
   for (const k of keys) out[k] = {};
   for (const r of Array.isArray(rows) ? rows : []) {
     if (!r) continue;
-    const res = String(r.result == null ? '' : r.result).trim().toLowerCase();
+    const res = String(publicGrade(r) || '').trim().toLowerCase();
     for (const k of keys) {
       const label = r[k] == null || r[k] === '' ? 'UNKNOWN' : String(r[k]);
       const t = out[k][label] || (out[k][label] = { wins: 0, losses: 0, pushes: 0, voids: 0, pending: 0, total: 0 });
@@ -1404,4 +1569,4 @@ export function groupGradedByContext(rows) {
   return out;
 }
 
-export default { logConfigured, logPicks, refreshLoggedPicks, readGradedHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext, materialChangeReasons, teammatesOutKey, LINE_MOVE_POINTS, overlayPretipReads, pretipGradeLine };
+export default { logConfigured, logPicks, refreshLoggedPicks, readGradedHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, tallyByOpeningVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext, materialChangeReasons, teammatesOutKey, LINE_MOVE_POINTS, overlayPretipReads, pretipGradeLine, openingGradeLine, openingGradeSide, lockedGradeSide, gradeOpening, gradeLocked, gradeLoggedPick, voidLoggedPick, publicGrade, openingGrade, withPublicGrade };

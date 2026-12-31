@@ -10,7 +10,7 @@
 // and are graded on the next daily run, which retries every ungraded past date.
 
 import { fetchSchedule, fetchGameSummary } from '../_lib/nba/espnClient.js';
-import { readUngraded, gradeSettled, actualForMarket, gradeSide, logConfigured, pretipGradeLine } from '../_lib/nba/propLog.js';
+import { readUngraded, gradeSettled, actualForMarket, gradeLoggedPick, voidLoggedPick, logConfigured } from '../_lib/nba/propLog.js';
 import { normNbaName } from '../nba/results.js';
 import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { readUngradedFreeSamples, gradeFreeSamplesForDate } from '../_lib/freeSampleLog.js';
@@ -88,21 +88,24 @@ export default async function handler(req, res) {
           // Not in any final box yet. If every game that day is final, the player never
           // appeared -> void; otherwise retry next run.
           if (allFinal && boxesLoaded === finals.length && Object.keys(boxById).length > 0) {
-            await gradeSettled(p.pick_id, 'void', null, p.analysis_context ?? null, null);
+            await gradeSettled(p.pick_id, voidLoggedPick(), null, p.analysis_context ?? null, null);
             voided++;
           } else pending++;
           return;
         }
         const actual = actualForMarket(p.market, bp);
         if (bp.dnp || actual == null) {
-          await gradeSettled(p.pick_id, 'void', actual, p.analysis_context ?? null, bp);
+          await gradeSettled(p.pick_id, voidLoggedPick(), actual, p.analysis_context ?? null, bp);
           voided++;
           return;
         }
-        const gradeLine = pretipGradeLine(p);
-        const result = gradeSide(p.side, actual, gradeLine);
-        if (!result) { pending++; return; }
-        await gradeSettled(p.pick_id, result, actual, p.analysis_context ?? null, bp);
+        // Opening grade uses the first-capture line/side. Locked grade uses the
+        // last pre-tip recommendation (locked_*, else history overlay, else opening).
+        // `result` is written as the locked grade so public records stay aligned
+        // with the recommendation shown before tip.
+        const grades = gradeLoggedPick(p, actual);
+        if (!grades.locked_result) { pending++; return; }
+        await gradeSettled(p.pick_id, grades, actual, p.analysis_context ?? null, bp);
         graded++;
       });
       if ((freeByDate[date] || []).length) {

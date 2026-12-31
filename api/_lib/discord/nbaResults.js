@@ -64,6 +64,19 @@ export function normalizeResult(r) {
   return String(r == null ? '' : r).trim().toLowerCase();
 }
 
+// Public record uses the locked pre-tip grade (`locked_result`, else `result`).
+// Opening grades stay on `opening_result` for audit and are not mixed in here.
+export function publicResult(r) {
+  if (!r) return '';
+  if (r.locked_result != null && String(r.locked_result).trim() !== '') return normalizeResult(r.locked_result);
+  return normalizeResult(r.result);
+}
+
+export function openingResult(r) {
+  if (!r) return '';
+  return normalizeResult(r.opening_result);
+}
+
 // rows: nba_prop_log rows. win/loss/push are counted; void (DNP) is counted
 // separately and never enters the record; null/other results are "pending".
 export function tally(rows) {
@@ -71,7 +84,7 @@ export function tally(rows) {
   for (const r of Array.isArray(rows) ? rows : []) {
     if (!r) continue;
     t.total++;
-    const res = normalizeResult(r.result);
+    const res = publicResult(r);
     if (res === 'win') t.wins++;
     else if (res === 'loss') t.losses++;
     else if (res === 'push') t.pushes++;
@@ -109,16 +122,17 @@ export function marketLabel(m) {
 }
 
 export function pickLine(r) {
-  const res = normalizeResult(r.result);
-  const side = String(r.side || '').toUpperCase();
+  const res = publicResult(r);
+  const side = String(r.locked_verdict_side || r.verdict_side || r.side || '').toUpperCase();
   const name = String(r.player || 'Unknown player');
-  return RESULT_LABEL[res] + ' · ' + name + ' ' + side + ' ' + fmtNum(r.line) + ' ' + marketLabel(r.market) + ' → ' + fmtNum(r.actual);
+  const line = r.locked_line != null ? r.locked_line : (r.latest_line != null ? r.latest_line : r.line);
+  return RESULT_LABEL[res] + ' · ' + name + ' ' + side + ' ' + fmtNum(line) + ' ' + marketLabel(r.market) + ' → ' + fmtNum(r.actual);
 }
 
 function sortedGraded(rows) {
   return rows.slice().sort((a, b) => {
-    const ra = RESULT_ORDER[normalizeResult(a.result)] ?? 9;
-    const rb = RESULT_ORDER[normalizeResult(b.result)] ?? 9;
+    const ra = RESULT_ORDER[publicResult(a)] ?? 9;
+    const rb = RESULT_ORDER[publicResult(b)] ?? 9;
     if (ra !== rb) return ra - rb;
     return String(a.player || '').localeCompare(String(b.player || ''));
   });

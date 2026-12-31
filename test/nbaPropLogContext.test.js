@@ -199,7 +199,7 @@ await test('grading still patches only result fields', async () => {
   try {
     assert.strictEqual(await P.gradeOne('2026-12-22|1|rebs_asts|under', 'loss', 8), true);
     assert.strictEqual(m.calls[0].method, 'PATCH');
-    assert.deepStrictEqual(Object.keys(m.calls[0].body).sort(), ['actual', 'graded_at', 'result']);
+    assert.deepStrictEqual(Object.keys(m.calls[0].body).sort(), ['actual', 'graded_at', 'locked_result', 'opening_result', 'result']);
   } finally { m.restore(); }
 });
 
