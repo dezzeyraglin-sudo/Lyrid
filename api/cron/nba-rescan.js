@@ -10,7 +10,10 @@
 //
 // Timing: every 30 minutes from 18:00 UTC through 04:30 UTC. That covers
 // ~12:00/1:00 PM CT through late tip-offs in both CST and CDT, and starts
-// after the noon digest window.
+// after the noon digest window. Extra 15:00–17:30 UTC slots cover early tips
+// in both offsets (10:00/11:00 AM CT). Those early runs execute only when the
+// first tip is soon enough that 12:30 CT is less than an hour before tip-off,
+// and they never publish Discord.
 //
 // Auth: CRON_SECRET bearer, same pattern as the other NBA crons.
 // Manual: ?dry=1 rebuilds the board + digest payload and writes nothing to Discord.
@@ -22,7 +25,10 @@ import { buildServerDigest } from '../_lib/digest/serverDigest.js';
 import { refreshPostedDigest } from '../_lib/discord/digestRefresh.js';
 import { loadScheduleForDate } from '../_lib/nba/tipFreeze.js';
 
-export const _test = { now: null, buildDigest: null, refreshDigest: null };
+export const _test = { now: null, buildDigest: null, refreshDigest: null, loadSchedule: null };
+
+export const EARLY_RESCAN_LEAD_MS = 60 * 60 * 1000;
+export const NORMAL_RESCAN_START_MIN = 12 * 60 + 30;
 
 function log(event, data = {}) {
   console.log('[nba-rescan]', JSON.stringify({ event, ...data }));
@@ -34,12 +40,46 @@ function authorized(req) {
   return (req.headers?.authorization || '') === `Bearer ${secret}`;
 }
 
+function chicagoMinutes(hour, minute = 0) {
+  return Number(hour) * 60 + Number(minute || 0);
+}
+
+export function firstScheduleTipMs(schedule) {
+  let min = null;
+  for (const g of schedule || []) {
+    const t = Date.parse(g && (g.date || g.tipoff || g.startTime || g.tipAt));
+    if (!Number.isFinite(t)) continue;
+    if (min == null || t < min) min = t;
+  }
+  return min;
+}
+
 // Noon CT is hour 12. Rescans start at 12:30 CT so they do not race the digest
 // post, and stop after 23:59 CT once West Coast games are underway / final.
 export function inRescanWindow(hour, minute = 0) {
   if (hour > 12 && hour <= 23) return true;
   if (hour === 12 && minute >= 30) return true;
   return false;
+}
+
+// Days whose first tip is before 1:30 PM CT do not get a full hour of coverage
+// from the 12:30 window. Allow automatic rescans from one hour before that tip
+// until the normal window opens. America/Chicago handles CST and CDT.
+export function inEarlyTipRescanWindow(now, schedule) {
+  const clock = chicagoNow(now);
+  if (inRescanWindow(clock.hour, clock.minute || 0)) return false;
+  const first = firstScheduleTipMs(schedule);
+  if (first == null) return false;
+  const tipClock = chicagoNow(new Date(first));
+  const tipMin = chicagoMinutes(tipClock.hour, tipClock.minute);
+  if (tipMin >= NORMAL_RESCAN_START_MIN + 60) return false;
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  if (!Number.isFinite(nowMs) || nowMs < first - EARLY_RESCAN_LEAD_MS) return false;
+  return chicagoMinutes(clock.hour, clock.minute) < NORMAL_RESCAN_START_MIN;
+}
+
+export function shouldSkipDiscordRefresh(hour, minute = 0) {
+  return !inRescanWindow(hour, minute);
 }
 
 export default async function handler(req, res) {
@@ -52,9 +92,21 @@ export default async function handler(req, res) {
   const now = _test.now || new Date();
   const clock = chicagoNow(now);
   const date = (q.date && /^\d{4}-\d{2}-\d{2}$/.test(q.date)) ? q.date : chicagoDateISO(now);
+  const loadSchedule = _test.loadSchedule || loadScheduleForDate;
+  const normalWindow = inRescanWindow(clock.hour, clock.minute || 0);
 
-  if (!force && !dry && !inRescanWindow(clock.hour, clock.minute || 0)) {
-    log('skipped_outside_window', { date, central_hour: clock.hour });
+  let schedule = [];
+  if (!normalWindow || !dry) {
+    try {
+      schedule = await loadSchedule(date);
+    } catch (_) {
+      schedule = [];
+    }
+  }
+  const earlyWindow = !normalWindow && inEarlyTipRescanWindow(now, schedule);
+
+  if (!force && !dry && !normalWindow && !earlyWindow) {
+    log('skipped_outside_window', { date, central_hour: clock.hour, central_minute: clock.minute || 0 });
     return res.status(200).json({ skipped: 'outside_rescan_window', date, central_hour: clock.hour });
   }
 
@@ -73,18 +125,23 @@ export default async function handler(req, res) {
   const plays = Array.isArray(digest.plays) ? digest.plays : [];
   let refresh = { skipped: dry ? 'dry_run' : 'not_attempted' };
   if (!dry) {
-    try {
-      const runRefresh = _test.refreshDigest || refreshPostedDigest;
-      const schedule = await loadScheduleForDate(date);
-      refresh = await runRefresh({ date, plays, schedule, now });
-    } catch (e) {
-      refresh = { ok: false, error: String(e?.message || e) };
-      log('digest_refresh_failed', { date, error: refresh.error });
+    if (shouldSkipDiscordRefresh(clock.hour, clock.minute || 0)) {
+      refresh = { skipped: 'early_rescan_no_discord' };
+      log('early_rescan_no_discord', { date, central_hour: clock.hour, central_minute: clock.minute || 0 });
+    } else {
+      try {
+        const runRefresh = _test.refreshDigest || refreshPostedDigest;
+        if (!schedule.length) schedule = await loadSchedule(date);
+        refresh = await runRefresh({ date, plays, schedule, now });
+      } catch (e) {
+        refresh = { ok: false, error: String(e?.message || e) };
+        log('digest_refresh_failed', { date, error: refresh.error });
+      }
     }
   }
 
   const elapsed_ms = Date.now() - started;
-  log('done', { date, plays: plays.length, refresh, elapsed_ms, dry });
+  log('done', { date, plays: plays.length, refresh, elapsed_ms, dry, early: earlyWindow || undefined });
   return res.status(200).json({
     ok: true,
     date,
@@ -94,5 +151,6 @@ export default async function handler(req, res) {
     digest_refresh: refresh,
     elapsed_ms,
     rescore: 'logPicks',
+    early_rescan: earlyWindow || undefined,
   });
 }

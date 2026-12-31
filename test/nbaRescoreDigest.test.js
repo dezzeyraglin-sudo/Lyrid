@@ -225,6 +225,73 @@ test('nba-rescan cron requires CRON_SECRET and stays inside the post-noon window
   freeze._test.fetchSchedule = null;
 });
 
+test('early-tip days rescan at least an hour before first tip and never publish Discord', async () => {
+  const handler = rescan.default;
+  const noonTipCst = [{
+    eventId: '401900001', date: '2026-12-31T18:00:00Z', status: 'STATUS_SCHEDULED',
+    home: { abbr: 'CHA' }, away: { abbr: 'SA' },
+  }];
+  freeze._test.fetchSchedule = async () => noonTipCst;
+  rescan._test.buildDigest = async () => ({ plays: [{ sport: 'NBA', market: 'Points', matchup: 'X vs CHA', lean: 'UNDER 10.5', tier: 'STRONG' }], sports: {} });
+  let discordCalls = 0;
+  rescan._test.refreshDigest = async () => { discordCalls++; return { ok: true }; };
+
+  assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-12-31T17:00:00Z'), noonTipCst), true); // 11:00 AM CST
+  assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-12-31T17:30:00Z'), noonTipCst), true); // 11:30 AM CST
+  assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-12-31T16:00:00Z'), noonTipCst), false); // 10:00 AM CST
+  assert.equal(rescan.inRescanWindow(12, 0), false);
+
+  rescan._test.now = new Date('2026-12-31T17:00:00Z');
+  const cst = { statusCode: 0, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+  await handler({ headers: { authorization: 'Bearer cron-secret' }, query: {} }, cst);
+  assert.equal(cst.statusCode, 200);
+  assert.equal(cst.body.early_rescan, true);
+  assert.equal(cst.body.digest_refresh.skipped, 'early_rescan_no_discord');
+  assert.equal(discordCalls, 0);
+
+  const noonTipCdt = [{
+    eventId: '401900002', date: '2026-07-02T17:00:00Z', status: 'STATUS_SCHEDULED',
+    home: { abbr: 'CHA' }, away: { abbr: 'SA' },
+  }];
+  freeze._test.fetchSchedule = async () => noonTipCdt;
+  assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-07-02T16:00:00Z'), noonTipCdt), true); // 11:00 AM CDT
+  assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-07-02T16:30:00Z'), noonTipCdt), true); // 11:30 AM CDT
+  assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-07-02T15:00:00Z'), noonTipCdt), false); // 10:00 AM CDT
+
+  rescan._test.now = new Date('2026-07-02T16:30:00Z');
+  const cdt = { statusCode: 0, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+  await handler({ headers: { authorization: 'Bearer cron-secret' }, query: {} }, cdt);
+  assert.equal(cdt.body.early_rescan, true);
+  assert.equal(cdt.body.digest_refresh.skipped, 'early_rescan_no_discord');
+  assert.equal(discordCalls, 0);
+
+  const evening = [{
+    eventId: '401900003', date: '2026-12-31T01:00:00Z', status: 'STATUS_SCHEDULED',
+    home: { abbr: 'GS' }, away: { abbr: 'HOU' },
+  }];
+  freeze._test.fetchSchedule = async () => evening;
+  rescan._test.now = new Date('2026-12-30T17:00:00Z'); // 11:00 AM CST, first tip 7:00 PM CST
+  const late = { statusCode: 0, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+  await handler({ headers: { authorization: 'Bearer cron-secret' }, query: {} }, late);
+  assert.equal(late.body.skipped, 'outside_rescan_window');
+  assert.equal(discordCalls, 0);
+
+  const hour = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', hourCycle: 'h23',
+  });
+  assert.equal(hour.format(new Date('2026-12-31T16:00:00Z')), '10:00'); // CST
+  assert.equal(hour.format(new Date('2026-12-31T17:00:00Z')), '11:00');
+  assert.equal(hour.format(new Date('2026-12-31T17:30:00Z')), '11:30');
+  assert.equal(hour.format(new Date('2026-07-02T16:00:00Z')), '11:00'); // CDT
+  assert.equal(hour.format(new Date('2026-07-02T16:30:00Z')), '11:30');
+  assert.equal(hour.format(new Date('2026-07-02T17:30:00Z')), '12:30');
+
+  rescan._test.now = null;
+  rescan._test.buildDigest = null;
+  rescan._test.refreshDigest = null;
+  freeze._test.fetchSchedule = null;
+});
+
 test('nba-grade writes opening and locked grades and free-sample lock stays noon-only', () => {
   const grade = fs.readFileSync(path.join(__dirname, '../api/cron/nba-grade.js'), 'utf8');
   assert.match(grade, /gradeLoggedPick/);
