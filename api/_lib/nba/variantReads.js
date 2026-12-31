@@ -1,13 +1,13 @@
 // api/_lib/nba/variantReads.js
 //
-// Side-by-side reads for the phase-1 proof window:
-//   a  unchanged baseline model (live board default)
+// Side-by-side reads logged beside the live board:
+//   a  uncalibrated baseline
 //   b  + injury snapshot redistribution
-//   c  + per-market calibration
+//   c  + rolling per-market median calibration
 //   d  + provisional confidence filter
 //
-// Users see only variant (a). The other three are logged so the next two
-// weeks of unseen games can be compared without changing the live board.
+// Users see the calibrated live board (variant cal = a + rolling median).
+// a/b/c/d stay logged so unseen slates can still be compared.
 
 import { evaluateSlate, toCandidates } from './nbaBestBets.js';
 import { applyAccuracyGuards } from './accuracyGuards.js';
@@ -20,7 +20,7 @@ import { MARKET_CALIBRATION } from './nbaMarketCalibration.config.js';
 import { gradeTier } from './calibration.js';
 import { CONFIGS } from './leagueConfig.js';
 
-export const LIVE_VARIANT = 'a';
+export const LIVE_VARIANT = 'cal';
 export const VARIANT_IDS = ['a', 'b', 'c', 'd'];
 
 function rowKey(r) {

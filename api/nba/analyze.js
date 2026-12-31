@@ -12,7 +12,7 @@ import { fetchPlayerAdvanced, fetchTeamContext } from '../_lib/nba/bbrefClient.j
 import { fetchNbaProps } from '../_lib/nba/prizepicks.js';
 import { buildRosterIndex, fetchTeamsMap } from '../_lib/nba/espnRoster.js';
 import { readProfile } from '../_lib/nba/profileStore.js';
-import { logPicks, readGradedHistory, slateLogPicks } from '../_lib/nba/propLog.js';
+import { logPicks, readGradedHistory, readProjectionCalibrationHistory, slateLogPicks } from '../_lib/nba/propLog.js';
 import { mergePlayer } from '../_lib/nba/normalizeMerge.js';
 import { projectMinutes } from '../_lib/nba/minutesModel.js';
 import { evaluateSlate, rankBestBets, toCandidates, buildKeyReads } from '../_lib/nba/nbaBestBets.js';
@@ -48,6 +48,9 @@ import {
 } from '../_lib/nba/funnelPromotion.js';
 import { applyMaxeyRule, buildMaxeyTeams, readRecentAbsences } from '../_lib/nba/maxeyRule.js';
 import { applyNukeTier, buildNukeSegments, readNukeHistory } from '../_lib/nba/nukeTier.js';
+import { fitRollingMedianCalibration, applyLiveMarketCalibration } from '../_lib/nba/marketCalibration.js';
+import { fitSuspiciousEdgeThresholds, applySuspiciousEdgeCheckToRows } from '../_lib/nba/suspiciousEdge.js';
+import { attachAvoidBoardShadowTagsToRows } from '../_lib/nba/avoidBoardShadow.js';
 
 // America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
 export function todayISO(now = new Date()) { return chicagoDateISO(now); }
@@ -297,6 +300,7 @@ export async function analyzeSlate(io) {
     confirmedStarters = null, injurySnapshot = null,
     openingLines = null, promotionDemotion = null,
     recentAbsences = null, nukeHistory = null,
+    calibrationHistory = null,
   } = io;
 
   const snapshot = injurySnapshot || buildInjurySnapshot({
@@ -304,6 +308,12 @@ export async function analyzeSlate(io) {
   });
   const byTeam = gamesByTeam(schedule);
   const calibration = buildCalibration(gradedHistory, CONFIGS.NBA); // LIVE-rate guardrail (v4 §3)
+  const rollingHistory = calibrationHistory || gradedHistory || [];
+  const marketCalibration = fitRollingMedianCalibration(rollingHistory, { beforeDate: date });
+  const suspiciousThresholds = fitSuspiciousEdgeThresholds(rollingHistory, {
+    beforeDate: date,
+    fitted: marketCalibration,
+  });
   const ppIndex = {};
   // One slot per player|market. The feed now carries alt-priced (demon/goblin) lines
   // alongside standard; last-write-wins let an alt overwrite the standard line, and
@@ -551,6 +561,12 @@ export async function analyzeSlate(io) {
       gradedRows: calibration.n,
       cohorts: Object.keys(calibration.cohorts).length,
       posture: calibration.baseRateSummary ? calibration.baseRateSummary.posture : 'shadow',
+      market: {
+        version: marketCalibration.version,
+        fittedThrough: marketCalibration.fittedThrough,
+        trainN: marketCalibration.trainN,
+        markets: marketCalibration.markets,
+      },
     },
     merged: merged.length,
     evaluatedRows: allRows.length,
@@ -580,8 +596,8 @@ export async function analyzeSlate(io) {
   const guard = (arr) => (arr || []).map((c) => applyAccuracyGuards(c, { teammatesOut: c.teammatesOut || [], pos: c.pos }));
   const candOutLive = attachNbaUsageFunnel(withVerdicts(guard(attach(candidates))), funnelById);
   const slateOutLive = attachNbaUsageFunnel(withVerdicts(guard(attach(slatePlayers))), funnelById);
-  // Live board stays on variant (a). Variants (b)(c)(d) are scored from the
-  // same merged slate and logged beside the live read.
+  // Variants (a)(b)(c)(d) are scored from the uncalibrated baseline and logged
+  // beside the live read. The live board then applies rolling median calibration.
   let candOut = candOutLive;
   let slateOut = slateOutLive;
   try {
@@ -594,6 +610,7 @@ export async function analyzeSlate(io) {
       metaById,
       calibration,
       date,
+      marketCfg: marketCalibration,
     }).map((r) => ({
       ...r,
       injurySnapshotId: snapshot.id,
@@ -614,6 +631,17 @@ export async function analyzeSlate(io) {
       injurySnapshotAt: snapshot.capturedAt,
     }));
   }
+  const regradeCalibrated = (rows) => attachNbaUsageFunnel(withVerdicts(guard((rows || []).map((c) => {
+    const meta = c.playerId != null ? metaById[String(c.playerId)] : null;
+    const cg = gradeTier({ market: c.market, side: c.side, regime: meta ? meta.regime : c.regime }, calibration, CONFIGS.NBA);
+    return {
+      ...c,
+      calibration: cg,
+      isBet: !!c.isBet && !cg.demoted,
+    };
+  }))), funnelById);
+  slateOut = regradeCalibrated(applyLiveMarketCalibration(slateOut, marketCalibration));
+  candOut = regradeCalibrated(applyLiveMarketCalibration(candOut, marketCalibration));
   const promotionOpts = {
     snapshot,
     openingLines: openingLines || {},
@@ -621,6 +649,30 @@ export async function analyzeSlate(io) {
   };
   slateOut = applyFunnelPromotions(slateOut, promotionOpts);
   candOut = applyFunnelPromotions(candOut, promotionOpts);
+  // Funnel TAKE promotions copy the uncalibrated variant-(b) projection.
+  // Re-apply the live median factor so promoted rows stay on the calibrated board.
+  const recalibratePromoted = (rows) => (rows || []).map((r) => {
+    if (!r || !r.promotionReason) return r;
+    const raw = r.projection;
+    const [cal] = applyLiveMarketCalibration([{
+      ...r,
+      projection: raw,
+      proj: raw,
+      uncalibratedProjection: raw,
+    }], marketCalibration);
+    if (cal.side !== 'under') {
+      return {
+        ...r,
+        verdict: r.promotedFrom || 'AVOID',
+        isBet: false,
+        promotionReason: null,
+        verdictReason: 'Usage-funnel under did not survive market calibration',
+      };
+    }
+    return { ...r, ...cal, verdict: 'TAKE', verdictSide: 'under', isBet: true, promotionReason: r.promotionReason, verdictReason: r.verdictReason };
+  });
+  slateOut = recalibratePromoted(slateOut);
+  candOut = recalibratePromoted(candOut);
   const maxeyTeams = buildMaxeyTeams({
     rosterIndex,
     snapshot,
@@ -634,6 +686,11 @@ export async function analyzeSlate(io) {
   const nukeOpts = { segments: nukeSegments, teamsByAbbr: maxeyTeams, openingLines: openingLines || {} };
   slateOut = applyNukeTier(slateOut, nukeOpts);
   candOut = applyNukeTier(candOut, nukeOpts);
+  // Extreme calibrated disagreement is a data-quality hold, including after
+  // funnel TAKE promotions and NUKE labeling. Pre-tip rescans re-run this;
+  // tip-off freeze still blocks post-tip rewrites.
+  slateOut = attachAvoidBoardShadowTagsToRows(applySuspiciousEdgeCheckToRows(slateOut, suspiciousThresholds));
+  candOut = attachAvoidBoardShadowTagsToRows(applySuspiciousEdgeCheckToRows(candOut, suspiciousThresholds));
   const verdictBoard = buildVerdictBoard(slateOut);
   // One best market per player on the ranked board lists (playerCards keep every market).
   for (const k of ['nuke', 'take', 'lean']) {
@@ -671,6 +728,8 @@ export async function analyzeSlate(io) {
     injurySnapshot: snapshotStamp(snapshot),
     liveVariant: LIVE_VARIANT,
     marketCalibrationVersion: MARKET_CALIBRATION_VERSION,
+    marketCalibration,
+    suspiciousEdgeThresholds: suspiciousThresholds,
     promotionDemotion: promotionDemotion || { demoted: {} },
   };
 }
@@ -720,6 +779,7 @@ export default async function handler(req, res) {
     const postGraded = (req.body && req.body.gradedHistory) || [];
     const serverGraded = await readGradedHistory({}).catch(() => []);
     const gradedHistory = serverGraded.length ? serverGraded : (postGraded.length ? postGraded : null);
+    const calibrationHistory = await readProjectionCalibrationHistory({ beforeDate: date }).catch(() => []);
     const seasonStart = process.env.NBA_SEASON_START || null;
 
     // Confirmed lineups are optional. ESPN leaves every starter flag false until
@@ -754,6 +814,7 @@ export default async function handler(req, res) {
       fetchGameLog: espn.fetchPlayerGameLog,
       shotZoneIndex, gradedHistory, seasonStart, confirmedStarters,
       injurySnapshot, openingLines, promotionDemotion, recentAbsences, nukeHistory,
+      calibrationHistory,
     });
 
     // first-capture: log the full analyzed slate (TAKE / LEAN / AVOID) so the nightly

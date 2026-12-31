@@ -1,24 +1,55 @@
 // api/_lib/nba/nbaMarketCalibration.config.js
 //
 // Versioned per-market projection calibration. Factors are multiplicative
-// (calibrated = projection * factor), never a flat subtraction.
+// (calibrated = raw_projection * factor), never a flat subtraction.
 //
-// Fit: graded nba_prop_log rows with actual + projection, dates through
-// 2026-12-29 (lyrid-prod, read-only). rawFactor = sum(actual) / sum(projection).
-// Each market's applied factor shrinks the raw miss toward 1.0 by sample size
-// and is capped so no market moves more than 8% down or 2% up.
+// Live method (2026-12-31.2): rolling-origin per-market MEDIAN calibration
+//   k_m = median(actual / raw_projection)
+// fit only on graded rows with date strictly before the slate. Expanding
+// window, matching the Dec 31 chronological backtest. Thin markets fall
+// back to the pooled median, then to the Dec 30 frozen seed factors.
 //
-//   shrink = n / (n + 150)
-//   unclipped = 1 + shrink * (rawFactor - 1)
-//   factor = clamp(unclipped, 0.92, 1.02)
-//
-// Live board stays on the uncalibrated baseline. Variant (c) applies these
-// factors so the next two weeks of unseen games can prove the adjustment.
+// Phase 1 (2026-12-31.1) mean-ratio factors stay exported for audit of
+// historical variant (c) reads. They are no longer the live board.
 
-export const MARKET_CALIBRATION_VERSION = '2026-12-31.1';
+export const MARKET_CALIBRATION_VERSION = '2026-12-31.2';
+export const PHASE1_CALIBRATION_VERSION = '2026-12-31.1';
+
+export const CALIBRATION_MARKETS = [
+  'points', 'rebounds', 'assists', 'pts_rebs', 'pts_asts', 'rebs_asts', 'pra',
+];
+
+// Chronological OOS factors frozen after the 2026-12-30 slate
+// (k_m fit on dates < 2026-12-31). Used only when live history is too thin.
+export const SEED_MEDIAN_FACTORS = {
+  assists: 0.8621,
+  points: 0.8889,
+  rebounds: 0.8094,
+  pts_rebs: 0.8908,
+  pts_asts: 0.8936,
+  rebs_asts: 0.8696,
+  pra: 0.8937,
+};
+
+export const SEED_POOLED_FACTOR = 0.8811;
 
 export const MARKET_CALIBRATION = {
   version: MARKET_CALIBRATION_VERSION,
+  live: true,
+  method: 'rolling per-market median(actual / raw_projection), multiplicative, prior dates only',
+  window: 'expanding',
+  minSample: 40,
+  minPooledSample: 80,
+  minFactor: 0.70,
+  maxFactor: 1.08,
+  seedFactors: SEED_MEDIAN_FACTORS,
+  seedPooled: SEED_POOLED_FACTOR,
+  source: 'nba_prop_log graded rows with actual + raw projection; locked pre-tip grade when present',
+};
+
+// In-sample Phase 1 fit kept for historical comparison only.
+export const PHASE1_MARKET_CALIBRATION = {
+  version: PHASE1_CALIBRATION_VERSION,
   fittedThrough: '2026-12-29',
   source: 'nba_prop_log graded win/loss rows with actual and projection',
   method: 'per-market multiplicative factor, shrunk by n/(n+150), capped to [0.92, 1.02]',

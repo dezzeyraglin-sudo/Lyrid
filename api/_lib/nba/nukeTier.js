@@ -93,6 +93,7 @@ function minutesUncertain(row) {
 export function nukeBlockReason(row, { segments = {}, teamsByAbbr = {}, openingLine = null } = {}) {
   if (!row) return 'missing_row';
   if (String(row.verdict || '').toUpperCase() !== 'TAKE' || row.isBet === false) return 'not_take';
+  if (row.dataQualityFlag || row.suspiciousEdge && row.suspiciousEdge.flagged) return 'suspicious_edge';
   if (row.maxeyRule && row.maxeyRule.block) return 'maxey_rule';
   const key = segmentKey(row);
   const seg = key ? segments[key] : null;
