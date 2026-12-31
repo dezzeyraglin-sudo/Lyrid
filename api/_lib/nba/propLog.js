@@ -74,6 +74,7 @@ export const RESCORE_COLUMNS = [
 ];
 export const PHASE1_COLUMNS = [
   'injury_snapshot_id', 'injury_snapshot_at', 'variant_reads', 'shadow_tags', 'live_variant',
+  'promotion_reason',
 ];
 export const LINE_MOVE_POINTS = 1;
 const HISTORY_TABLE = 'nba_prop_log_history';
@@ -282,6 +283,7 @@ export function analysisContextOf(p) {
     liveVariant: p.liveVariant || 'a',
     variants: p.variants || null,
     shadowTags: Array.isArray(p.shadowTags) ? p.shadowTags : null,
+    promotionReason: p.promotionReason || null,
   };
   return ctx;
 }
@@ -355,6 +357,7 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     row.variant_reads = p.variants || null;
     row.shadow_tags = Array.isArray(p.shadowTags) ? p.shadowTags : null;
     row.live_variant = p.liveVariant || 'a';
+    row.promotion_reason = p.promotionReason || null;
   }
   return row;
 }
@@ -412,6 +415,8 @@ export function slateLogPicks(rows, date) {
     liveVariant: c.liveVariant || 'a',
     variants: c.variants || null,
     shadowTags: c.shadowTags || null,
+    promotionReason: c.promotionReason || null,
+    openingLine: c.openingLine ?? null,
     confirmedStarter: c.confirmedStarter != null ? c.confirmedStarter : null,
     confirmedSource: c.confirmedSource || null,
     gs: c.gs ?? null,

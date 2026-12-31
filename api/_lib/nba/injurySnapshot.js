@@ -20,6 +20,12 @@ export function isSnapshotUnavailable(status, available) {
   return s.includes('out') || s.includes('doubtful') || s.includes('suspend');
 }
 
+export function isUncertainSnapshotStatus(status) {
+  const s = String(status || '').trim().toLowerCase();
+  if (!s) return false;
+  return /question|doubt|gtd|game time|day-to-day|day to day|dtd/.test(s);
+}
+
 function statusOf(inj) {
   if (!inj) return 'Available';
   return inj.status || inj.designation || (inj.available === false ? 'Out' : 'Available');
@@ -118,11 +124,14 @@ export function buildInjurySnapshot({
       unavailable: gamePlayers.filter((p) => p.unavailable).map((p) => ({
         id: p.id, name: p.name, team: p.team, pos: p.pos, status: p.status,
       })),
+      uncertain: gamePlayers.filter((p) => isUncertainSnapshotStatus(p.status)).map((p) => ({
+        id: p.id, name: p.name, team: p.team, pos: p.pos, status: p.status,
+      })),
     };
   }
 
   const fingerprint = players
-    .filter((p) => p.unavailable)
+    .filter((p) => p.unavailable || isUncertainSnapshotStatus(p.status))
     .map((p) => `${p.id}:${String(p.status || '').toLowerCase()}`)
     .sort();
   const id = `nba-inj-${date || 'slate'}-${hashPayload({ date, fingerprint })}`;

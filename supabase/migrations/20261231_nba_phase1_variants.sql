@@ -32,6 +32,7 @@ alter table public.nba_prop_log add column if not exists injury_snapshot_at time
 alter table public.nba_prop_log add column if not exists variant_reads jsonb;
 alter table public.nba_prop_log add column if not exists shadow_tags jsonb;
 alter table public.nba_prop_log add column if not exists live_variant text;
+alter table public.nba_prop_log add column if not exists promotion_reason text;
 
 comment on column public.nba_prop_log.injury_snapshot_id is
   'Id of the game injury snapshot used when this prop was analyzed or rescored.';
@@ -43,6 +44,8 @@ comment on column public.nba_prop_log.shadow_tags is
   'Paper-track tags (forward unders, rebound unders, centers, moderate-edge flagged overs).';
 comment on column public.nba_prop_log.live_variant is
   'Which variant the live board showed. Phase 1 default is a (unchanged baseline).';
+comment on column public.nba_prop_log.promotion_reason is
+  'Set when a usage-funnel segment was promoted to live TAKE: funnel_forward_under or funnel_reb_under.';
 
 create index if not exists nba_prop_log_injury_snapshot
   on public.nba_prop_log (injury_snapshot_id);
