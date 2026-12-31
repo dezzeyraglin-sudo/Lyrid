@@ -148,4 +148,4 @@ for (const id of ['a', 'b', 'c', 'd']) {
 const clv = clvSummary(rows);
 console.log(`\nLine movement (opening vs latest): n=${clv.n} toward=${clv.toward} against=${clv.against} unchanged=${clv.unchanged}`);
 console.log('\nRead variants from nba_prop_log.variant_reads or analysis_context.variants.');
-console.log('Live board uses rolling median calibration (live_variant=cal). Variants a/b/c/d stay logged.');
+console.log('Live board stays on uncalibrated variant a while NBA_LIVE_MARKET_CALIBRATION is false. Variant c logs rolling median calibration in shadow.');

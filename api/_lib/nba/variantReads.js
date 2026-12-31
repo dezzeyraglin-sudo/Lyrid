@@ -6,8 +6,8 @@
 //   c  + rolling per-market median calibration
 //   d  + provisional confidence filter
 //
-// Users see the calibrated live board (variant cal = a + rolling median).
-// a/b/c/d stay logged so unseen slates can still be compared.
+// Users see variant (a) while NBA_LIVE_MARKET_CALIBRATION is off.
+// Variant (c) still logs the rolling median calibration in shadow.
 
 import { evaluateSlate, toCandidates } from './nbaBestBets.js';
 import { applyAccuracyGuards } from './accuracyGuards.js';
@@ -16,11 +16,11 @@ import { attachNbaUsageFunnel } from './usageFunnel.js';
 import { applyRedistributionToMerged } from './usageRedistribution.js';
 import { applyMarketCalibrationToRows } from './marketCalibration.js';
 import { applyConfidenceFilterToRows, shadowTagsFor } from './confidenceFilter.js';
-import { MARKET_CALIBRATION } from './nbaMarketCalibration.config.js';
+import { MARKET_CALIBRATION, NBA_LIVE_MARKET_CALIBRATION } from './nbaMarketCalibration.config.js';
 import { gradeTier } from './calibration.js';
 import { CONFIGS } from './leagueConfig.js';
 
-export const LIVE_VARIANT = 'cal';
+export const LIVE_VARIANT = NBA_LIVE_MARKET_CALIBRATION ? 'cal' : 'a';
 export const VARIANT_IDS = ['a', 'b', 'c', 'd'];
 
 function rowKey(r) {

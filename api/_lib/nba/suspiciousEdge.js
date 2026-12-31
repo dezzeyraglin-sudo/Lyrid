@@ -113,15 +113,23 @@ export function isSuspiciousEdge(row, thresholds) {
   return gap + 1e-12 >= thresholdFor(row.market, thresholds);
 }
 
-export function applySuspiciousEdgeCheck(row, thresholds) {
+export function applySuspiciousEdgeCheck(row, thresholds, { demote = true } = {}) {
   if (!row) return row;
-  const gap = gapRatio(row.projection != null ? row.projection : row.proj, row.line);
+  // Prefer the shadow calibrated projection when live calibration is held off,
+  // so the flag still tracks the calibrated disagreement without changing
+  // the published projection.
+  const shadowProj = row.marketCalibration && row.marketCalibration.calibratedProjection != null
+    ? row.marketCalibration.calibratedProjection
+    : (row.variants && row.variants.c && row.variants.c.projection != null
+      ? row.variants.c.projection
+      : (row.projection != null ? row.projection : row.proj));
+  const gap = gapRatio(shadowProj, row.line);
   const threshold = thresholdFor(row.market, thresholds);
   const flagged = gap != null && gap + 1e-12 >= threshold;
   const marketRow = (thresholds && thresholds.markets && thresholds.markets[row.market]) || {};
   const next = {
     ...row,
-    dataQualityFlag: !!flagged,
+    dataQualityFlag: !!(flagged && demote),
     dataQualityReason: flagged ? SUSPICIOUS_EDGE_REASON : null,
     suspiciousEdge: {
       flagged: !!flagged,
@@ -129,12 +137,15 @@ export function applySuspiciousEdgeCheck(row, thresholds) {
       threshold,
       source: marketRow.source || (thresholds && thresholds.pooled && thresholds.pooled.source) || 'seed',
       percentile: (thresholds && thresholds.percentile) || SUSPICIOUS_EDGE_PERCENTILE,
+      demoted: !!(flagged && demote),
+      shadowOnly: !demote,
     },
   };
   if (!flagged) return next;
 
   const tags = [...new Set([...(next.shadowTags || []), 'suspicious_edge'])];
   next.shadowTags = tags;
+  if (!demote) return next;
 
   const verdict = String(next.verdict || '').toUpperCase();
   const wasTake = verdict === 'TAKE' || next.nuke === true || next.isBet === true;
@@ -155,8 +166,8 @@ export function applySuspiciousEdgeCheck(row, thresholds) {
   return next;
 }
 
-export function applySuspiciousEdgeCheckToRows(rows, thresholds) {
-  return (rows || []).map((r) => applySuspiciousEdgeCheck(r, thresholds));
+export function applySuspiciousEdgeCheckToRows(rows, thresholds, opts = {}) {
+  return (rows || []).map((r) => applySuspiciousEdgeCheck(r, thresholds, opts));
 }
 
 export default {
