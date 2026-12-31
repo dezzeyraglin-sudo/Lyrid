@@ -39,7 +39,7 @@ import {
   snapshotStamp,
 } from '../_lib/nba/injurySnapshot.js';
 import { buildVariantReads, LIVE_VARIANT } from '../_lib/nba/variantReads.js';
-import { MARKET_CALIBRATION_VERSION } from '../_lib/nba/nbaMarketCalibration.config.js';
+import { MARKET_CALIBRATION_VERSION, NBA_LIVE_MARKET_CALIBRATION } from '../_lib/nba/nbaMarketCalibration.config.js';
 import {
   applyFunnelPromotions,
   evaluateDemotion,
@@ -48,7 +48,7 @@ import {
 } from '../_lib/nba/funnelPromotion.js';
 import { applyMaxeyRule, buildMaxeyTeams, readRecentAbsences } from '../_lib/nba/maxeyRule.js';
 import { applyNukeTier, buildNukeSegments, readNukeHistory } from '../_lib/nba/nukeTier.js';
-import { fitRollingMedianCalibration, applyLiveMarketCalibration } from '../_lib/nba/marketCalibration.js';
+import { fitRollingMedianCalibration, applyLiveMarketCalibration, stampShadowMarketCalibration } from '../_lib/nba/marketCalibration.js';
 import { fitSuspiciousEdgeThresholds, applySuspiciousEdgeCheckToRows } from '../_lib/nba/suspiciousEdge.js';
 import { attachAvoidBoardShadowTagsToRows } from '../_lib/nba/avoidBoardShadow.js';
 
@@ -640,8 +640,13 @@ export async function analyzeSlate(io) {
       isBet: !!c.isBet && !cg.demoted,
     };
   }))), funnelById);
-  slateOut = regradeCalibrated(applyLiveMarketCalibration(slateOut, marketCalibration));
-  candOut = regradeCalibrated(applyLiveMarketCalibration(candOut, marketCalibration));
+  if (NBA_LIVE_MARKET_CALIBRATION) {
+    slateOut = regradeCalibrated(applyLiveMarketCalibration(slateOut, marketCalibration));
+    candOut = regradeCalibrated(applyLiveMarketCalibration(candOut, marketCalibration));
+  } else {
+    slateOut = stampShadowMarketCalibration(slateOut, marketCalibration);
+    candOut = stampShadowMarketCalibration(candOut, marketCalibration);
+  }
   const promotionOpts = {
     snapshot,
     openingLines: openingLines || {},
@@ -671,8 +676,10 @@ export async function analyzeSlate(io) {
     }
     return { ...r, ...cal, verdict: 'TAKE', verdictSide: 'under', isBet: true, promotionReason: r.promotionReason, verdictReason: r.verdictReason };
   });
-  slateOut = recalibratePromoted(slateOut);
-  candOut = recalibratePromoted(candOut);
+  if (NBA_LIVE_MARKET_CALIBRATION) {
+    slateOut = recalibratePromoted(slateOut);
+    candOut = recalibratePromoted(candOut);
+  }
   const maxeyTeams = buildMaxeyTeams({
     rosterIndex,
     snapshot,
@@ -686,11 +693,11 @@ export async function analyzeSlate(io) {
   const nukeOpts = { segments: nukeSegments, teamsByAbbr: maxeyTeams, openingLines: openingLines || {} };
   slateOut = applyNukeTier(slateOut, nukeOpts);
   candOut = applyNukeTier(candOut, nukeOpts);
-  // Extreme calibrated disagreement is a data-quality hold, including after
-  // funnel TAKE promotions and NUKE labeling. Pre-tip rescans re-run this;
-  // tip-off freeze still blocks post-tip rewrites.
-  slateOut = attachAvoidBoardShadowTagsToRows(applySuspiciousEdgeCheckToRows(slateOut, suspiciousThresholds));
-  candOut = attachAvoidBoardShadowTagsToRows(applySuspiciousEdgeCheckToRows(candOut, suspiciousThresholds));
+  // Suspicious-edge depends on calibrated disagreement and used to demote
+  // TAKE/NUKE. While live calibration is held off, log the flag only.
+  const suspiciousOpts = { demote: NBA_LIVE_MARKET_CALIBRATION };
+  slateOut = attachAvoidBoardShadowTagsToRows(applySuspiciousEdgeCheckToRows(slateOut, suspiciousThresholds, suspiciousOpts));
+  candOut = attachAvoidBoardShadowTagsToRows(applySuspiciousEdgeCheckToRows(candOut, suspiciousThresholds, suspiciousOpts));
   const verdictBoard = buildVerdictBoard(slateOut);
   // One best market per player on the ranked board lists (playerCards keep every market).
   for (const k of ['nuke', 'take', 'lean']) {
@@ -728,6 +735,7 @@ export async function analyzeSlate(io) {
     injurySnapshot: snapshotStamp(snapshot),
     liveVariant: LIVE_VARIANT,
     marketCalibrationVersion: MARKET_CALIBRATION_VERSION,
+    liveMarketCalibration: NBA_LIVE_MARKET_CALIBRATION,
     marketCalibration,
     suspiciousEdgeThresholds: suspiciousThresholds,
     promotionDemotion: promotionDemotion || { demoted: {} },

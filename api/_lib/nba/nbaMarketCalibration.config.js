@@ -15,6 +15,13 @@
 export const MARKET_CALIBRATION_VERSION = '2026-12-31.2';
 export const PHASE1_CALIBRATION_VERSION = '2026-12-31.1';
 
+// Single live gate. Default off: published projections and verdicts stay on
+// the pre-#46 uncalibrated board (liveVariant=a). Rolling factors, variant
+// reads, shadow tracks, and the report script keep running. Re-enable only
+// after logged-side grading is preserved and the minutes model is refit, so
+// Lyrid does not correct the same minutes bias twice.
+export const NBA_LIVE_MARKET_CALIBRATION = false;
+
 export const CALIBRATION_MARKETS = [
   'points', 'rebounds', 'assists', 'pts_rebs', 'pts_asts', 'rebs_asts', 'pra',
 ];
@@ -35,7 +42,7 @@ export const SEED_POOLED_FACTOR = 0.8811;
 
 export const MARKET_CALIBRATION = {
   version: MARKET_CALIBRATION_VERSION,
-  live: true,
+  live: NBA_LIVE_MARKET_CALIBRATION,
   method: 'rolling per-market median(actual / raw_projection), multiplicative, prior dates only',
   window: 'expanding',
   minSample: 40,

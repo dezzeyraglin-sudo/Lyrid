@@ -311,7 +311,7 @@ export function analysisContextOf(p) {
     injurySnapshot: (p.injurySnapshotId || p.injurySnapshotAt)
       ? { id: p.injurySnapshotId || null, capturedAt: p.injurySnapshotAt || null }
       : (p.injurySnapshot || null),
-    liveVariant: p.liveVariant || 'cal',
+    liveVariant: p.liveVariant || 'a',
     variants: p.variants || null,
     shadowTags: Array.isArray(p.shadowTags) ? p.shadowTags : null,
     promotionReason: p.promotionReason || null,
@@ -396,7 +396,7 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     if (p.maxeyRule && p.maxeyRule.block && !(row.shadow_tags || []).includes('maxey_rule')) {
       row.shadow_tags = [...(row.shadow_tags || []), 'maxey_rule'];
     }
-    row.live_variant = p.liveVariant || 'cal';
+    row.live_variant = p.liveVariant || 'a';
     row.promotion_reason = p.promotionReason || null;
   }
   return row;
@@ -460,7 +460,7 @@ export function slateLogPicks(rows, date) {
     rolePregame: c.rolePregame || null,
     injurySnapshotId: c.injurySnapshotId || (c.injurySnapshot && c.injurySnapshot.id) || null,
     injurySnapshotAt: c.injurySnapshotAt || (c.injurySnapshot && c.injurySnapshot.capturedAt) || null,
-    liveVariant: c.liveVariant || 'cal',
+    liveVariant: c.liveVariant || 'a',
     variants: c.variants || null,
     shadowTags: c.shadowTags || null,
     promotionReason: c.promotionReason || null,

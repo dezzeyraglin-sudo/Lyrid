@@ -304,6 +304,35 @@ export function applyLiveMarketCalibration(rows, fitted) {
   return applyMarketCalibrationToRows(rows, fitted, { live: true });
 }
 
+// Log the fitted factor and raw projection without changing the published
+// projection, side, or verdict. Used while live calibration is held off.
+export function stampShadowMarketCalibration(rows, fitted) {
+  return (rows || []).map((row) => {
+    if (!row || row.projection == null) return row;
+    const raw = row.uncalibratedProjection != null ? Number(row.uncalibratedProjection) : Number(row.projection);
+    const factor = marketFactor(row.market, fitted);
+    const marketRow = (fitted && fitted.markets && fitted.markets[row.market]) || {};
+    return {
+      ...row,
+      uncalibratedProjection: raw,
+      calibrationFactor: factor,
+      calibrationVersion: fitted && fitted.version ? fitted.version : null,
+      marketCalibration: {
+        version: fitted && fitted.version ? fitted.version : null,
+        method: fitted && fitted.method ? fitted.method : MARKET_CALIBRATION.method,
+        factor,
+        n: marketRow.n != null ? marketRow.n : null,
+        source: marketRow.source || 'fit',
+        fittedThrough: fitted && fitted.fittedThrough ? fitted.fittedThrough : null,
+        beforeDate: fitted && fitted.beforeDate ? fitted.beforeDate : null,
+        uncalibratedProjection: raw,
+        calibratedProjection: +(raw * factor).toFixed(2),
+        live: false,
+      },
+    };
+  });
+}
+
 export function knownMarkets() {
   return MARKETS.slice();
 }

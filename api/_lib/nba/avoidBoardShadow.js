@@ -70,9 +70,15 @@ export function avoidBoardShadowTags(row) {
 // Separate shadow track: calibrated projection at least 15% above the line.
 // Tag only — never changes verdict, isBet, or NUKE.
 export function highEdgeOverShadowTags(row) {
-  if (!row || row.projection == null || row.line == null) return [];
+  if (!row || row.line == null) return [];
+  const shadowProj = row.marketCalibration && row.marketCalibration.calibratedProjection != null
+    ? row.marketCalibration.calibratedProjection
+    : (row.variants && row.variants.c && row.variants.c.projection != null
+      ? row.variants.c.projection
+      : row.projection);
+  if (shadowProj == null) return [];
   const line = Number(row.line);
-  const proj = Number(row.projection);
+  const proj = Number(shadowProj);
   if (!Number.isFinite(line) || !Number.isFinite(proj) || !(Math.abs(line) > 0)) return [];
   if (!(proj > line)) return [];
   const edge = (proj - line) / Math.abs(line);
