@@ -54,7 +54,7 @@ await test('copy never says lock/guaranteed', () => {
   ]);
   for (const r of rows) assert.ok(!/lock|guarantee/i.test(r.verdictReason), r.verdictReason);
   const b = buildVerdictBoard(rows);
-  assert.deepStrictEqual(b.counts, { TAKE: 1, LEAN: 1, AVOID: 1 });
+  assert.deepStrictEqual(b.counts, { NUKE: 0, TAKE: 1, LEAN: 1, AVOID: 1 });
 });
 
 // ---------- server: decide() wiring regression (the all-PASS bug) ----------

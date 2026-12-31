@@ -147,13 +147,15 @@ export function buildVerdictBoard(rows) {
     teammatesOut: r.teammatesOut || [], teammateOutRisk: !!r.teammateOutRisk,
     extremeEdgeWarning: !!r.extremeEdgeWarning,
     verdict: r.verdict, verdictSide: r.verdictSide, verdictReason: r.verdictReason,
+    nuke: !!r.nuke, maxeyRule: r.maxeyRule || null,
   }));
   const by = (v) => items.filter((x) => x.verdict === v);
   const isRiskAvoid = (x) => !/^Line is fair|edge too thin|Edge too thin/.test(x.verdictReason || '');
-  const take = by('TAKE').sort((a, b) => (b.edge || 0) - (a.edge || 0));
+  const nuke = items.filter((x) => x.nuke && x.verdict === 'TAKE').sort((a, b) => (b.edge || 0) - (a.edge || 0));
+  const take = by('TAKE').filter((x) => !x.nuke).sort((a, b) => (b.edge || 0) - (a.edge || 0));
   const lean = by('LEAN').sort((a, b) => (b.edge || 0) - (a.edge || 0));
   const avoid = by('AVOID').sort((a, b) => (isRiskAvoid(b) - isRiskAvoid(a)) || ((b.edge || 0) - (a.edge || 0)));
-  return { take, lean, avoid, counts: { TAKE: take.length, LEAN: lean.length, AVOID: avoid.length } };
+  return { nuke, take, lean, avoid, counts: { NUKE: nuke.length, TAKE: take.length, LEAN: lean.length, AVOID: avoid.length } };
 }
 
 export default { assignVerdict, withVerdicts, buildVerdictBoard, riskOf, LEAN_MIN_EDGE, FAIR_EDGE };
