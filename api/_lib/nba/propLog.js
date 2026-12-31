@@ -231,6 +231,7 @@ export function deriveSignals(p) {
   if (p.maxeyRule && p.maxeyRule.block) tags.push('maxey_rule');
   if (p.nuke) tags.push('nuke');
   if (p.extremeEdgeWarning) tags.push('extreme_edge');
+  if (p.dataQualityFlag || (p.suspiciousEdge && p.suspiciousEdge.flagged)) tags.push('suspicious_edge');
   if (p.overGuard) tags.push('over_guard');
   if (p.calibration && p.calibration.demoted) tags.push('calibration_demoted');
   if (scheme.minutesRisk) tags.push('minutes_risk');
@@ -285,13 +286,22 @@ export function analysisContextOf(p) {
     engineTier: asText(p.engineTier),
     projMinutes: asNum(p.projMinutes),
     minutesFlags: p.minutesFlags || null,
-    calibration: p.calibration ? {
-      demoted: !!p.calibration.demoted,
-      demoteReason: p.calibration.demoteReason || null,
-      provisional: p.calibration.provisional != null ? !!p.calibration.provisional : null,
-      liveRate: p.calibration.liveRate != null ? p.calibration.liveRate : null,
-      n: p.calibration.n != null ? p.calibration.n : null,
+    calibration: (p.calibration || p.marketCalibration) ? {
+      demoted: !!(p.calibration && p.calibration.demoted),
+      demoteReason: (p.calibration && p.calibration.demoteReason) || null,
+      provisional: p.calibration && p.calibration.provisional != null ? !!p.calibration.provisional : null,
+      liveRate: p.calibration && p.calibration.liveRate != null ? p.calibration.liveRate : null,
+      n: p.calibration && p.calibration.n != null ? p.calibration.n : null,
+      factor: p.calibrationFactor != null ? p.calibrationFactor
+        : (p.marketCalibration && p.marketCalibration.factor != null ? p.marketCalibration.factor : null),
+      version: p.calibrationVersion || (p.marketCalibration && p.marketCalibration.version) || null,
+      market: p.marketCalibration || null,
     } : null,
+    marketCalibration: p.marketCalibration || null,
+    uncalibratedProjection: asNum(p.uncalibratedProjection),
+    dataQualityFlag: p.dataQualityFlag != null ? !!p.dataQualityFlag : null,
+    dataQualityReason: asText(p.dataQualityReason),
+    suspiciousEdge: p.suspiciousEdge || null,
     matchup: p.matchup || null,
     recentForm: p.recentForm || null,
     role: {
@@ -301,7 +311,7 @@ export function analysisContextOf(p) {
     injurySnapshot: (p.injurySnapshotId || p.injurySnapshotAt)
       ? { id: p.injurySnapshotId || null, capturedAt: p.injurySnapshotAt || null }
       : (p.injurySnapshot || null),
-    liveVariant: p.liveVariant || 'a',
+    liveVariant: p.liveVariant || 'cal',
     variants: p.variants || null,
     shadowTags: Array.isArray(p.shadowTags) ? p.shadowTags : null,
     promotionReason: p.promotionReason || null,
@@ -386,7 +396,7 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     if (p.maxeyRule && p.maxeyRule.block && !(row.shadow_tags || []).includes('maxey_rule')) {
       row.shadow_tags = [...(row.shadow_tags || []), 'maxey_rule'];
     }
-    row.live_variant = p.liveVariant || 'a';
+    row.live_variant = p.liveVariant || 'cal';
     row.promotion_reason = p.promotionReason || null;
   }
   return row;
@@ -397,7 +407,7 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
 export function slateLogPicks(rows, date) {
   const nk = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   return (rows || []).filter((c) => c && c.market && c.side && c.line != null).map((c) => ({
-    pickId: `${date}|${c.playerId != null ? c.playerId : nk(c.player)}|${c.market}|${c.side}`,
+    pickId: `${date}|${c.playerId != null ? c.playerId : nk(c.player)}|${c.market}|${c.engineSide || c.side}`,
     date, gameId: c.gameId || null, player: c.player, playerId: c.playerId,
     market: c.market, side: c.side, line: c.line, projection: c.projection,
     tier: c.tier, regime: c.regime, signalsFired: (c.signalsFired && c.signalsFired.length) ? c.signalsFired : deriveSignals(c),
@@ -437,12 +447,20 @@ export function slateLogPicks(rows, date) {
     edge: c.edge != null ? c.edge : null,
     engineTier: c.engineTier || null,
     calibration: c.calibration || null,
+    calibrationFactor: c.calibrationFactor != null ? c.calibrationFactor : null,
+    calibrationVersion: c.calibrationVersion || null,
+    marketCalibration: c.marketCalibration || null,
+    uncalibratedProjection: c.uncalibratedProjection ?? null,
+    engineSide: c.engineSide || c.side || null,
+    dataQualityFlag: c.dataQualityFlag != null ? !!c.dataQualityFlag : null,
+    dataQualityReason: c.dataQualityReason || null,
+    suspiciousEdge: c.suspiciousEdge || null,
     matchup: c.matchup || null,
     recentForm: c.recentForm || null,
     rolePregame: c.rolePregame || null,
     injurySnapshotId: c.injurySnapshotId || (c.injurySnapshot && c.injurySnapshot.id) || null,
     injurySnapshotAt: c.injurySnapshotAt || (c.injurySnapshot && c.injurySnapshot.capturedAt) || null,
-    liveVariant: c.liveVariant || 'a',
+    liveVariant: c.liveVariant || 'cal',
     variants: c.variants || null,
     shadowTags: c.shadowTags || null,
     promotionReason: c.promotionReason || null,
@@ -1134,6 +1152,56 @@ export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) 
   }));
 }
 
+// Full graded slate for rolling median calibration and suspicious-edge
+// thresholds. Unlike readGradedHistory, this keeps LEAN / AVOID rows and
+// the projection / analysis_context needed to recover the raw forecast.
+// Uses locked pre-tip grade, line, and projection (PR #43 / #44).
+export async function readProjectionCalibrationHistory({ beforeDate = null, limit = 12000 } = {}) {
+  if (!logConfigured()) return [];
+  const cols = [
+    'pick_id', 'date', 'game_id', 'player', 'player_id', 'market', 'side',
+    'line', 'latest_line', 'projection', 'opening_projection', 'actual',
+    'result', 'locked_result', 'locked_projection', 'locked_line',
+    'locked_verdict_side', 'verdict_side', 'analysis_context', 'superseded',
+  ].join(',');
+  const fallback = [
+    'pick_id', 'date', 'game_id', 'player', 'player_id', 'market', 'side',
+    'line', 'latest_line', 'projection', 'opening_projection', 'actual',
+    'result', 'locked_projection', 'locked_line', 'analysis_context',
+  ].join(',');
+  const legacy = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,projection,opening_projection,actual,result';
+  let dateFilter = '';
+  if (beforeDate) dateFilter = `&date=lt.${encodeURIComponent(beforeDate)}`;
+  const readCols = async (select) => {
+    const rows = [];
+    const page = 1000;
+    for (let offset = 0; offset < limit; offset += page) {
+      const url = `${BASE}/rest/v1/${TABLE}?select=${select}&result=in.(win,loss,push)${dateFilter}&order=pick_id.asc&limit=${Math.min(page, limit - offset)}&offset=${offset}`;
+      const res = await fetch(url, { headers: h() });
+      if (!res.ok) return { ok: false, status: res.status, body: await res.text().catch(() => ''), rows: [] };
+      const batch = await res.json().catch(() => []);
+      if (!Array.isArray(batch)) return { ok: false, status: 500, body: 'bad json', rows: [] };
+      rows.push(...batch);
+      if (batch.length < page) break;
+    }
+    return { ok: true, rows };
+  };
+  let got = await readCols(cols);
+  if (!got.ok) got = await readCols(fallback);
+  if (!got.ok) got = await readCols(legacy);
+  if (!got.ok) return [];
+  const overlaid = await overlayPretipReads(got.rows);
+  return overlaid.filter((r) => r && r.superseded !== true).map((r) => ({
+    ...r,
+    result: publicGrade(r),
+    locked_result: r.locked_result || publicGrade(r),
+    line: pretipGradeLine(r),
+    locked_line: r.locked_line != null ? Number(r.locked_line) : pretipGradeLine(r),
+    projection: r.locked_projection != null ? Number(r.locked_projection) : (r.projection != null ? Number(r.projection) : null),
+    actual: r.actual != null ? Number(r.actual) : null,
+  }));
+}
+
 // Columns the nightly grader needs. `player` is the name fallback when player_id
 // misses the box (readUngraded used to omit it, so that fallback never ran).
 const UNGRADED_COLUMNS = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,verdict,verdict_side,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side,analysis_context';
@@ -1569,4 +1637,4 @@ export function groupGradedByContext(rows) {
   return out;
 }
 
-export default { logConfigured, logPicks, refreshLoggedPicks, readGradedHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, tallyByOpeningVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext, materialChangeReasons, teammatesOutKey, LINE_MOVE_POINTS, overlayPretipReads, pretipGradeLine, openingGradeLine, openingGradeSide, lockedGradeSide, gradeOpening, gradeLocked, gradeLoggedPick, voidLoggedPick, publicGrade, openingGrade, withPublicGrade };
+export default { logConfigured, logPicks, refreshLoggedPicks, readGradedHistory, readProjectionCalibrationHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, tallyByOpeningVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext, materialChangeReasons, teammatesOutKey, LINE_MOVE_POINTS, overlayPretipReads, pretipGradeLine, openingGradeLine, openingGradeSide, lockedGradeSide, gradeOpening, gradeLocked, gradeLoggedPick, voidLoggedPick, publicGrade, openingGrade, withPublicGrade };

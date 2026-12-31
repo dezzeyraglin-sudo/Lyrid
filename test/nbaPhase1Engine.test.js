@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { buildInjurySnapshot, teammatesOutFromSnapshot, teammatesOutCountFromSnapshot } from '../api/_lib/nba/injurySnapshot.js';
 import { redistributePlayer, applyRedistributionToMerged } from '../api/_lib/nba/usageRedistribution.js';
 import { applyMarketCalibration, marketFactor, repriceCalibratedRow } from '../api/_lib/nba/marketCalibration.js';
-import { MARKET_CALIBRATION } from '../api/_lib/nba/nbaMarketCalibration.config.js';
+import { MARKET_CALIBRATION, PHASE1_MARKET_CALIBRATION } from '../api/_lib/nba/nbaMarketCalibration.config.js';
 import { measureProjectionAccuracy } from '../api/_lib/nba/projectionAccuracy.js';
 import { applyConfidenceFilter, shadowTagsFor } from '../api/_lib/nba/confidenceFilter.js';
 import { LIVE_VARIANT } from '../api/_lib/nba/variantReads.js';
@@ -114,13 +114,14 @@ await test('high-usage starters still inherit usage; the 28% funnel ceiling is n
 });
 
 await test('calibration is per market and multiplicative, not a flat subtraction', () => {
-  assert.equal(marketFactor('assists'), 0.9543);
-  assert.equal(marketFactor('points'), 0.92);
+  assert.equal(marketFactor('assists', PHASE1_MARKET_CALIBRATION), 0.9543);
+  assert.equal(marketFactor('points', PHASE1_MARKET_CALIBRATION), 0.92);
   assert.notEqual(marketFactor('assists'), marketFactor('points'));
-  assert.equal(applyMarketCalibration(20, 'points'), 18.4);
-  assert.equal(applyMarketCalibration(5, 'assists'), 4.77);
+  assert.equal(applyMarketCalibration(20, 'points', PHASE1_MARKET_CALIBRATION), 18.4);
+  assert.equal(applyMarketCalibration(5, 'assists', PHASE1_MARKET_CALIBRATION), 4.77);
   assert.notEqual(20 - applyMarketCalibration(20, 'points'), 5 - applyMarketCalibration(5, 'assists'));
-  assert.equal(MARKET_CALIBRATION.version, '2026-12-31.1');
+  assert.equal(MARKET_CALIBRATION.version, '2026-12-31.2');
+  assert.equal(PHASE1_MARKET_CALIBRATION.version, '2026-12-31.1');
 });
 
 await test('calibrated row never becomes a TAKE and can flip off a crossed line', () => {
@@ -183,7 +184,7 @@ await test('prop log stores snapshot id and variant reads, including AVOID rows'
     player: 'Austin Reaves', playerId: 1, market: 'pts_rebs', side: 'under',
     line: 32.5, projection: 30.7, verdict: 'AVOID', verdictSide: 'under',
     injurySnapshotId: 'nba-inj-2026-12-27-abc', injurySnapshotAt: '2026-12-27T20:00:00.000Z',
-    liveVariant: 'a',
+    liveVariant: 'cal',
     variants: {
       a: { verdict: 'TAKE', projection: 30.7 },
       b: { verdict: 'AVOID', projection: 33.1 },
@@ -196,14 +197,16 @@ await test('prop log stores snapshot id and variant reads, including AVOID rows'
   assert.equal(row.variant_reads.b.verdict, 'AVOID');
   assert.equal(row.analysis_context.injurySnapshot.id, 'nba-inj-2026-12-27-abc');
   assert.equal(row.analysis_context.variants.a.verdict, 'TAKE');
-  assert.equal(row.live_variant, 'a');
+  assert.equal(row.live_variant, 'cal');
 });
 
-await test('live board default is variant a and analyze.js still uses one slate injury snapshot', () => {
-  assert.equal(LIVE_VARIANT, 'a');
+await test('live board default is calibrated and analyze.js still uses one slate injury snapshot', () => {
+  assert.equal(LIVE_VARIANT, 'cal');
   const src = fs.readFileSync(path.join(__dirname, '../api/nba/analyze.js'), 'utf8');
   assert.match(src, /buildInjurySnapshot/);
   assert.match(src, /buildVariantReads/);
+  assert.match(src, /applyLiveMarketCalibration/);
+  assert.match(src, /applySuspiciousEdgeCheckToRows/);
   assert.match(src, /applyMaxeyRule/);
   assert.match(src, /applyNukeTier/);
   assert.match(src, /applyFunnelPromotions/);

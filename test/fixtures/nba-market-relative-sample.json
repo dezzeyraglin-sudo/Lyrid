@@ -1,0 +1,12 @@
+[
+  {"date":"2026-12-20","game_id":"g1","player_id":"1","market":"points","projection":24,"actual":20,"line":21.5,"locked_line":21.5,"result":"loss","locked_result":"loss","l10Median":21},
+  {"date":"2026-12-20","game_id":"g1","player_id":"2","market":"rebounds","projection":10,"actual":8,"line":8.5,"locked_line":8.5,"result":"win","locked_result":"win","l10Median":8},
+  {"date":"2026-12-21","game_id":"g2","player_id":"1","market":"points","projection":24,"actual":19,"line":20.5,"locked_line":20.5,"result":"win","locked_result":"win","l10Median":20},
+  {"date":"2026-12-21","game_id":"g2","player_id":"2","market":"rebounds","projection":10,"actual":9,"line":8.5,"locked_line":8.5,"result":"loss","locked_result":"loss","l10Median":8.5},
+  {"date":"2026-12-22","game_id":"g3","player_id":"1","market":"points","projection":26,"actual":18,"line":20.5,"locked_line":20.5,"result":"win","locked_result":"win","l10Median":19.5},
+  {"date":"2026-12-22","game_id":"g3","player_id":"2","market":"points","projection":22,"actual":25,"line":20.5,"locked_line":20.5,"result":"loss","locked_result":"loss","l10Median":21},
+  {"date":"2026-12-22","game_id":"g3","player_id":"3","market":"rebounds","projection":11,"actual":7,"line":8.5,"locked_line":8.5,"result":"win","locked_result":"win","l10Median":8},
+  {"date":"2026-12-23","game_id":"g4","player_id":"1","market":"points","projection":25,"actual":23,"line":20.5,"locked_line":20.5,"result":"win","locked_result":"win","l10Median":21},
+  {"date":"2026-12-23","game_id":"g4","player_id":"4","market":"points","projection":18,"actual":16,"line":20.5,"locked_line":20.5,"result":"win","locked_result":"win","l10Median":17},
+  {"date":"2026-12-23","game_id":"g4","player_id":"5","market":"points","projection":28,"actual":26,"line":20.5,"locked_line":20.5,"result":"win","locked_result":"win","l10Median":22}
+]

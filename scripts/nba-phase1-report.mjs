@@ -8,7 +8,7 @@
 // Requires SUPABASE_URL + SUPABASE_SERVICE_KEY. Writes nothing.
 
 import { measureProjectionAccuracy } from '../api/_lib/nba/projectionAccuracy.js';
-import { marketFactor } from '../api/_lib/nba/marketCalibration.js';
+import { fitRollingMedianCalibration, rawProjectionOf, lockedLineOf } from '../api/_lib/nba/marketCalibration.js';
 import { MARKET_CALIBRATION } from '../api/_lib/nba/nbaMarketCalibration.config.js';
 
 const BASE = process.env.SUPABASE_URL;
@@ -24,14 +24,14 @@ async function readGraded({ from, to }) {
   const rows = [];
   const page = 1000;
   for (let offset = 0; offset < 20000; offset += page) {
-    let url = `${BASE}/rest/v1/nba_prop_log?select=pick_id,date,game_id,player,player_id,market,side,line,latest_line,projection,opening_projection,actual,result,verdict,opening_verdict,variant_reads,shadow_tags,live_variant,injury_snapshot_id,analysis_context&result=in.(win,loss)&order=pick_id.asc&limit=${page}&offset=${offset}`;
+    let url = `${BASE}/rest/v1/nba_prop_log?select=pick_id,date,game_id,player,player_id,market,side,line,latest_line,locked_line,projection,opening_projection,locked_projection,actual,result,locked_result,verdict,opening_verdict,variant_reads,shadow_tags,live_variant,injury_snapshot_id,analysis_context,superseded&result=in.(win,loss)&order=pick_id.asc&limit=${page}&offset=${offset}`;
     if (from) url += `&date=gte.${from}`;
     if (to) url += `&date=lte.${to}`;
     const res = await fetch(url, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } });
     if (!res.ok) {
       const body = await res.text();
-      if (/variant_reads|injury_snapshot|shadow_tags|live_variant/i.test(body)) {
-        url = url.replace(',variant_reads,shadow_tags,live_variant,injury_snapshot_id', '');
+      if (/variant_reads|injury_snapshot|shadow_tags|live_variant|locked_line|locked_projection|locked_result|analysis_context|superseded/i.test(body)) {
+        url = url.replace(',locked_line', '').replace(',locked_projection', '').replace(',locked_result', '').replace(',variant_reads,shadow_tags,live_variant,injury_snapshot_id', '').replace(',analysis_context', '').replace(',superseded', '');
         const retry = await fetch(url, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } });
         if (!retry.ok) throw new Error(`read failed ${retry.status}: ${await retry.text()}`);
         const batch = await retry.json();
@@ -45,7 +45,11 @@ async function readGraded({ from, to }) {
     rows.push(...batch);
     if (batch.length < page) break;
   }
-  return rows;
+  return rows.filter((r) => r && r.superseded !== true).map((r) => ({
+    ...r,
+    result: r.locked_result || r.result,
+    line: lockedLineOf(r) ?? r.line,
+  }));
 }
 
 function variantOf(row, id) {
@@ -117,14 +121,23 @@ function printAccuracy(title, report) {
 const from = arg('--from');
 const to = arg('--to');
 const rows = await readGraded({ from, to });
-const before = measureProjectionAccuracy(rows);
+const before = measureProjectionAccuracy(rows, {
+  projectionOf: (r) => rawProjectionOf(r),
+});
 const after = measureProjectionAccuracy(rows, {
-  projectionOf: (r) => (r.projection != null ? r.projection * marketFactor(r.market) : null),
+  projectionOf: (r) => {
+    const raw = rawProjectionOf(r);
+    if (raw == null) return null;
+    const fitted = fitRollingMedianCalibration(rows, { beforeDate: r.date });
+    const factor = fitted.markets[r.market] ? fitted.markets[r.market].factor : 1;
+    return raw * factor;
+  },
 });
 
 console.log(`NBA phase-1 report  calibration ${MARKET_CALIBRATION.version}  rows=${rows.length}`);
-printAccuracy('Projection accuracy BEFORE (logged projections)', before);
-printAccuracy('Projection accuracy AFTER applying versioned market factors to logged projections', after);
+printAccuracy('Projection accuracy BEFORE (raw / uncalibrated projections)', before);
+printAccuracy('Projection accuracy AFTER rolling-origin per-market median calibration (prior dates only)', after);
+console.log('\nHeadline MAE vs the market line: node scripts/nba-market-relative-report.mjs --espn');
 
 console.log('\nVariant comparison (graded at opening line)');
 for (const id of ['a', 'b', 'c', 'd']) {
@@ -135,4 +148,4 @@ for (const id of ['a', 'b', 'c', 'd']) {
 const clv = clvSummary(rows);
 console.log(`\nLine movement (opening vs latest): n=${clv.n} toward=${clv.toward} against=${clv.against} unchanged=${clv.unchanged}`);
 console.log('\nRead variants from nba_prop_log.variant_reads or analysis_context.variants.');
-console.log('Live board is variant a until a later change is approved.');
+console.log('Live board uses rolling median calibration (live_variant=cal). Variants a/b/c/d stay logged.');
