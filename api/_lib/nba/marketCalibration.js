@@ -76,11 +76,24 @@ export function lockedLineOf(row) {
   return num(row.line);
 }
 
+function gradeLoggedSide(side, actual, line) {
+  const s = String(side || '').trim().toLowerCase();
+  if (s !== 'over' && s !== 'under') return null;
+  if (actual == null || line == null) return null;
+  if (Number(actual) === Number(line)) return 'push';
+  const wentOver = Number(actual) > Number(line);
+  return (s === 'over') === wentOver ? 'win' : 'loss';
+}
+
+// Logged-side locked grade. Prefer a recomputation from `side` + locked line
+// + actual so a verdict_side grade cannot enter k_m fitting.
 export function lockedGradeOf(row) {
   if (!row) return null;
-  const locked = String(row.locked_result || '').trim().toLowerCase();
-  if (locked) return locked;
-  return String(row.result || '').trim().toLowerCase() || null;
+  const stored = String(row.locked_result || row.result || '').trim().toLowerCase();
+  if (stored === 'void' || stored === 'dnp') return stored;
+  const recomputed = gradeLoggedSide(row.side, lockedActualOf(row), lockedLineOf(row));
+  if (recomputed) return recomputed;
+  return stored || null;
 }
 
 function playerGameKey(row) {
