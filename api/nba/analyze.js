@@ -58,8 +58,8 @@ function gamesByTeam(schedule) {
   const idx = {};
   for (const g of schedule || []) {
     const homeSpread = g.favAbbr === g.home.abbr ? g.spread : (g.favAbbr === g.away.abbr ? -g.spread : null);
-    idx[normalizeNbaTeam(g.home.abbr)] = { opponent: g.away.abbr, gameId: g.eventId, date: g.date, isHome: true, spread: homeSpread, total: g.total ?? null };
-    idx[normalizeNbaTeam(g.away.abbr)] = { opponent: g.home.abbr, gameId: g.eventId, date: g.date, isHome: false, spread: homeSpread == null ? null : -homeSpread, total: g.total ?? null };
+    idx[normalizeNbaTeam(g.home.abbr)] = { opponent: g.away.abbr, gameId: g.eventId, date: g.date, status: g.status || null, isHome: true, spread: homeSpread, total: g.total ?? null };
+    idx[normalizeNbaTeam(g.away.abbr)] = { opponent: g.home.abbr, gameId: g.eventId, date: g.date, status: g.status || null, isHome: false, spread: homeSpread == null ? null : -homeSpread, total: g.total ?? null };
   }
   return idx;
 }
@@ -351,7 +351,7 @@ export async function analyzeSlate(io) {
       usgPct: adv?.usgPct ?? null,
     }, 'NBA');
 
-    m.gameId = game.gameId; m.date = date;
+    m.gameId = game.gameId; m.date = date; m.tipoff = game.date || null; m.gameStatus = game.status || null;
     if (mm.ok) { m.projMinutes = mm.projMinutes; m.minutesCV = mm.cv; m.minutes = { flags: mm.flags }; }
     else m._minutesFail = mm.reason || mm.error || 'minutes ok:false'; // probe
     // Shadow-funnel rates only. Live minutes / projections stay on the model above.
@@ -763,7 +763,7 @@ export default async function handler(req, res) {
     try {
       const picks = slateLogPicks(out.players || [], date);
       if (picks.length) {
-        const logged = await logPicks(picks);
+        const logged = await logPicks(picks, { schedule });
         console.log('[nba prop-log] wrote', logged, 'rows for', date);
       }
     } catch (e) {

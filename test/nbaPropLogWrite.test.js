@@ -156,7 +156,7 @@ await test('re-analysis ignore-duplicates the opening line/side and rewrites the
 
 await test('analyze awaits the prop-log write and still keeps logging from failing the board', () => {
   const analyze = fs.readFileSync(path.join(__dirname, '../api/nba/analyze.js'), 'utf8');
-  assert.match(analyze, /await logPicks\(picks\)/);
+  assert.match(analyze, /await logPicks\(picks/);
   assert.doesNotMatch(analyze, /logPicks\(picks\)\.catch/);
   assert.match(analyze, /\[nba prop-log\] write failed/);
   assert.match(analyze, /attachNbaUsageFunnel\(withVerdicts/);

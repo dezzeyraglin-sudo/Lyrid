@@ -22,7 +22,7 @@
 // cron after Discord accepted the post). Every reader fails soft.
 // -----------------------------------------------------------------------------
 
-import { gradeSide } from '../nba/propLog.js';
+import { gradeSide, pretipGradeLine } from '../nba/propLog.js';
 import { isPublishedSport } from '../digest/publishedSports.js';
 
 export const DIGEST_MAX_PLAYS = 8;   // digestEmbed: plays.slice(0, 8); serverDigest MAX_PLAYS
@@ -132,7 +132,7 @@ export function gradeSignal(sig, rows) {
     player: (log && log.player) || sig.player,
     market: sig.market,
     side: sig.side,
-    line: sig.line != null ? sig.line : (log ? log.line : null),
+    line: sig.line != null ? sig.line : (log ? (pretipGradeLine(log) ?? log.line) : null),
     actual: log && log.actual != null ? log.actual : null,
     result: null,
     matched: !!log,
@@ -311,7 +311,7 @@ export async function resolveTopSignals({ date, rows, readDigest = readDigestPos
   }
   const pool = rowsLoggedByDigestTime(all, date);
   const signals = rankTopSignals(pool, DIGEST_MAX_PLAYS).map(r => gradeSignal({
-    player: r.player, market: String(r.market || '').toLowerCase(), side: String(r.side || '').toLowerCase(), line: r.line != null ? Number(r.line) : null,
+    player: r.player, market: String(r.market || '').toLowerCase(), side: String(r.side || '').toLowerCase(), line: pretipGradeLine(r),
   }, all));
   const reason = rec && rec.status === 'unavailable'
     ? (rec.missing ? 'digest_record_table_missing' : 'digest_record_unavailable')

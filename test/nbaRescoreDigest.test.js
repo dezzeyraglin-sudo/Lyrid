@@ -20,6 +20,7 @@ const {
 const { digestEmbed } = await import('../api/cron/post-digest.js');
 const { diffDigestPlays, correctionNote, refreshPostedDigest } = await import('../api/_lib/discord/digestRefresh.js');
 const rescan = await import('../api/cron/nba-rescan.js');
+const freeze = await import('../api/_lib/nba/tipFreeze.js');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATE = '2026-12-30';
@@ -199,6 +200,7 @@ test('nba-rescan cron requires CRON_SECRET and stays inside the post-noon window
   await handler({ headers: {}, query: {} }, denied);
   assert.equal(denied.statusCode, 401);
 
+  freeze._test.fetchSchedule = async () => [];
   rescan._test.now = new Date('2026-12-30T18:00:00Z'); // noon CST
   rescan._test.buildDigest = async () => ({ plays: [], sports: {} });
   const early = { statusCode: 0, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
@@ -220,12 +222,13 @@ test('nba-rescan cron requires CRON_SECRET and stays inside the post-noon window
   rescan._test.now = null;
   rescan._test.buildDigest = null;
   rescan._test.refreshDigest = null;
+  freeze._test.fetchSchedule = null;
 });
 
 test('nba-grade still settles opening line/side and free-sample lock stays noon-only', () => {
   const grade = fs.readFileSync(path.join(__dirname, '../api/cron/nba-grade.js'), 'utf8');
-  assert.match(grade, /gradeSide\(p\.side, actual, p\.line/);
-  assert.doesNotMatch(grade, /latest_line/);
+  assert.match(grade, /pretipGradeLine/);
+  assert.match(grade, /gradeSide\(p\.side, actual, gradeLine/);
   const digest = fs.readFileSync(path.join(__dirname, '../api/cron/post-digest.js'), 'utf8');
   assert.match(digest, /lockFreeSamples/);
   const rescanSrc = fs.readFileSync(path.join(__dirname, '../api/cron/nba-rescan.js'), 'utf8');

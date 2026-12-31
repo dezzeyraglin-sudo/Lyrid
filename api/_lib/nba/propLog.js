@@ -1,10 +1,10 @@
 // api/_lib/nba/propLog.js
 // Server-side prop log + grading feed (plan step 4). ADDITIVE to the frontend's manual
 // uploads — calibration reads from whichever has data (server preferred once flowing). Every
-// analyzed prop is captured once (pick_id dedupe). Opening `line` / `side` stay put so the
-// nightly grader can settle the first-capture market; a later analyze or pre-tip rescan
-// rewrites the live verdict / projection / injury context on ungraded rows so the log
-// matches the board. Graded rows are never rewritten.
+// analyzed prop is captured once (pick_id dedupe). Opening `line` / `side` stay put.
+// A later analyze or pre-tip rescan rewrites the live verdict / projection / injury
+// context on ungraded rows so the log matches the board. After tip-off those live
+// fields freeze. Graded rows are never rewritten.
 //
 // Table (run once):
 //   create table if not exists nba_prop_log (
@@ -33,6 +33,14 @@ import {
   mergeRolePostgame,
   projMinutesFromContext,
 } from './roleLog.js';
+import {
+  applyPretipRead,
+  indexSchedule,
+  loadSchedulesForDates,
+  pickHasStarted,
+  tipAtForGame,
+  gameForPick,
+} from './tipFreeze.js';
 
 const BASE = process.env.SUPABASE_URL || null;
 const KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || null;
@@ -75,6 +83,9 @@ export const RESCORE_COLUMNS = [
 export const PHASE1_COLUMNS = [
   'injury_snapshot_id', 'injury_snapshot_at', 'variant_reads', 'shadow_tags', 'live_variant',
   'promotion_reason',
+];
+export const LOCK_COLUMNS = [
+  'locked_at', 'locked_verdict', 'locked_projection', 'locked_line', 'locked_verdict_side',
 ];
 export const LINE_MOVE_POINTS = 1;
 const HISTORY_TABLE = 'nba_prop_log_history';
@@ -439,6 +450,7 @@ export function slateLogPicks(rows, date) {
     g: c.g ?? null,
     seasonMpg: c.seasonMpg ?? null,
     tipoff: c.tipoff || null,
+    gameStatus: c.gameStatus || c.status || null,
   }));
 }
 
@@ -496,6 +508,16 @@ export function isMissingPhase1Column(status, body) {
     || /42703|PGRST204|does not exist|schema cache/i.test(s);
   if (!((status === 400 || status === 404) && missing)) return false;
   return PHASE1_COLUMNS.some((col) => new RegExp(col, 'i').test(s));
+}
+
+export function isMissingLockColumn(status, body) {
+  const s = String(body || '');
+  let code = null;
+  try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
+  const missing = code === '42703' || code === 'PGRST204'
+    || /42703|PGRST204|does not exist|schema cache/i.test(s);
+  if (!((status === 400 || status === 404) && missing)) return false;
+  return LOCK_COLUMNS.some((col) => new RegExp(col, 'i').test(s));
 }
 
 export function teammatesOutKey(list) {
@@ -646,12 +668,18 @@ async function postRowsChunked(rows) {
 // yet, PostgREST rejects the batch for the unknown column; retry once without
 // `verdict` so live logging keeps working, and warn so the migration gets run.
 const LIVE_SELECT = [
-  'pick_id', 'date', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
+  'pick_id', 'date', 'game_id', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
+  'injury_status', 'teammates_out', 'result',
+  ...RESCORE_COLUMNS,
+  ...LOCK_COLUMNS,
+].join(',');
+const LIVE_SELECT_NO_LOCK = [
+  'pick_id', 'date', 'game_id', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
   'injury_status', 'teammates_out', 'result',
   ...RESCORE_COLUMNS,
 ].join(',');
 const LIVE_SELECT_NO_RESCORE = [
-  'pick_id', 'date', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
+  'pick_id', 'date', 'game_id', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
   'injury_status', 'teammates_out', 'result',
 ].join(',');
 const LIVE_SELECT_CLV = 'pick_id,line,latest_line,verdict,projection,result,side';
@@ -683,6 +711,7 @@ async function readExistingPicks(ids) {
     return { ok: true, rows };
   };
   let got = await trySelect(LIVE_SELECT);
+  if (!got.ok && isMissingLockColumn(got.status, got.body)) got = await trySelect(LIVE_SELECT_NO_LOCK);
   if (!got.ok && isMissingRescoreColumn(got.status, got.body)) got = await trySelect(LIVE_SELECT_NO_RESCORE);
   if (!got.ok && (isMissingClvColumn(got.status, got.body) || isMissingContextColumn(got.status, got.body) || isMissingVerdictSideColumn(got.status, got.body))) {
     got = await trySelect(LIVE_SELECT_CLV);
@@ -784,6 +813,11 @@ async function patchPickLive(pickId, patch, state) {
       for (const col of PHASE1_COLUMNS) delete body[col];
       continue;
     }
+    if (state.withLock && isMissingLockColumn(r.status, r.body)) {
+      state.withLock = false;
+      for (const col of LOCK_COLUMNS) delete body[col];
+      continue;
+    }
     if (state.withContext && isMissingContextColumn(r.status, r.body)) {
       state.withContext = false;
       for (const col of CONTEXT_COLUMNS) delete body[col];
@@ -805,26 +839,70 @@ async function patchPickLive(pickId, patch, state) {
   return { ok: false, status: 500, body: 'rescore patch retries exhausted' };
 }
 
+function lockPatchFromRow(row, tipAt) {
+  return {
+    locked_at: tipAt || new Date().toISOString(),
+    locked_verdict: normalizeVerdict(row.verdict),
+    locked_projection: row.projection != null ? Number(row.projection) : null,
+    locked_line: row.latest_line != null ? Number(row.latest_line) : (row.line != null ? Number(row.line) : null),
+    locked_verdict_side: normalizeSide(row.verdict_side || row.side),
+  };
+}
+
+function rowAlreadyPostTip(row, tipAt) {
+  if (!row || !row.rescored_at || !tipAt) return false;
+  const rescored = Date.parse(row.rescored_at);
+  const tip = Date.parse(tipAt);
+  return Number.isFinite(rescored) && Number.isFinite(tip) && rescored >= tip;
+}
+
+async function resolveScheduleIndex(dates, schedule) {
+  // An explicit schedule (including []) skips the ESPN round-trip. Callers that
+  // omit schedule still load it so missing_from_slate can freeze started games.
+  if (Array.isArray(schedule)) return indexSchedule(schedule);
+  const byDate = await loadSchedulesForDates(dates);
+  const merged = [];
+  for (const date of Object.keys(byDate)) merged.push(...(byDate[date] || []));
+  return indexSchedule(merged);
+}
+
 // First capture keeps the OPENING line in `line` (ignore-duplicates never overwrites it).
 // Re-analyses rewrite the live verdict / projection / injury context on ungraded rows
 // so the log matches the board, while `line` and `side` stay the opening values the
 // nightly grader settles. Material changes are also written to nba_prop_log_history.
-export async function refreshLoggedPicks(picks, { withClv = true, withContext = true, withVerdict = true, withVerdictSide = true, withRescore = true, withPhase1 = true } = {}) {
+// After tip-off the live read is frozen: no verdict / projection / latest_line /
+// superseded / missing_from_slate rewrite.
+export async function refreshLoggedPicks(picks, { withClv = true, withContext = true, withVerdict = true, withVerdictSide = true, withRescore = true, withPhase1 = true, withLock = true, schedule = undefined, now: nowOpt = null } = {}) {
   const ids = (picks || []).map((p) => p.pickId).filter(Boolean);
-  if (!ids.length) return { ok: true, updated: 0, rescored: 0, material: [] };
+  if (!ids.length) return { ok: true, updated: 0, rescored: 0, material: [], frozen: 0 };
   const got = await readExistingPicks(ids);
   if (!got.ok) return got;
   const byId = {};
   for (const e of got.rows) byId[e.pick_id] = e;
-  const now = new Date().toISOString();
-  const state = { withClv, withContext, withVerdict, withVerdictSide, withRescore, withPhase1 };
+  const clock = nowOpt || new Date();
+  const now = clock.toISOString();
+  const dates = [...new Set((picks || []).map((p) => p.date).filter(Boolean))];
+  const scheduleById = await resolveScheduleIndex(dates, schedule);
+  const state = { withClv, withContext, withVerdict, withVerdictSide, withRescore, withPhase1, withLock };
   const pending = [];
   const history = [];
   const material = [];
+  const toLock = [];
+  let frozen = 0;
   for (const p of picks) {
     const e = byId[p.pickId];
     if (!e) continue;
     if (e.result) continue;
+    const started = pickHasStarted({ ...e, ...p, gameId: p.gameId || e.game_id, game_id: e.game_id || p.gameId }, scheduleById, clock);
+    if (started) {
+      frozen++;
+      const game = gameForPick({ ...e, ...p, gameId: p.gameId || e.game_id }, scheduleById);
+      const tipAt = tipAtForGame(game) || p.tipoff || null;
+      if (state.withLock && !e.locked_at && !rowAlreadyPostTip(e, tipAt)) {
+        toLock.push({ pickId: p.pickId, row: e, tipAt });
+      }
+      continue;
+    }
     const reasons = materialChangeReasons(e, p);
     const latestMissing = state.withClv && e.latest_line == null && p.line != null;
     if (!liveFieldsDiffer(e, p) && !latestMissing) continue;
@@ -848,16 +926,40 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
   });
   if (failed) return { ok: false, status: failed.status, body: failed.body, updated };
   if (history.length) await writeHistory(history);
+  if (toLock.length) {
+    await mapPool(toLock, RESCORE_CONCURRENCY, async ({ pickId, row, tipAt }) => {
+      if (!state.withLock) return;
+      await patchPickLive(pickId, lockPatchFromRow(row, tipAt), state);
+    });
+  }
 
   // Picks that disappeared from the slate (side flip, line pulled, player dropped)
   // stay on the opening line/side for grading, but the live verdict is pulled.
-  const dates = [...new Set((picks || []).map((p) => p.date).filter(Boolean))];
+  // Started games are excluded: live/final slates drop props for reasons that
+  // are not a pre-tip scratch.
   let superseded = 0;
   for (const date of dates) {
     const liveIds = new Set(picks.filter((p) => p.date === date).map((p) => p.pickId));
-    const q = await readAll(`select=pick_id,date,player,market,side,line,latest_line,verdict,projection,result,injury_status,teammates_out&date=eq.${encodeURIComponent(date)}&result=is.null&order=pick_id.asc`);
-    if (!q.ok) continue;
-    const missing = q.rows.filter((r) => r && r.pick_id && !liveIds.has(r.pick_id) && normalizeVerdict(r.verdict) !== 'AVOID');
+    const q = await readAll(`select=pick_id,date,game_id,player,market,side,line,latest_line,verdict,verdict_side,projection,result,injury_status,teammates_out,rescored_at,locked_at&date=eq.${encodeURIComponent(date)}&result=is.null&order=pick_id.asc`);
+    let rows = q.ok ? q.rows : [];
+    if (!q.ok) {
+      const fallback = await readAll(`select=pick_id,date,game_id,player,market,side,line,latest_line,verdict,projection,result,injury_status,teammates_out&date=eq.${encodeURIComponent(date)}&result=is.null&order=pick_id.asc`);
+      if (!fallback.ok) continue;
+      rows = fallback.rows;
+    }
+    const missing = rows.filter((r) => {
+      if (!r || !r.pick_id || liveIds.has(r.pick_id) || normalizeVerdict(r.verdict) === 'AVOID') return false;
+      if (pickHasStarted(r, scheduleById, clock)) {
+        frozen++;
+        const game = gameForPick(r, scheduleById);
+        const tipAt = tipAtForGame(game);
+        if (state.withLock && !r.locked_at && !rowAlreadyPostTip(r, tipAt)) {
+          toLock.push({ pickId: r.pick_id, row: r, tipAt });
+        }
+        return false;
+      }
+      return true;
+    });
     await mapPool(missing, RESCORE_CONCURRENCY, async (r) => {
       const patch = {
         verdict: 'AVOID',
@@ -867,8 +969,8 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
         patch.rescored_at = now;
         patch.rescore_reason = 'missing_from_slate';
         patch.superseded = true;
-        if (r.verdict) patch.opening_verdict = r.verdict;
-        if (r.projection != null) patch.opening_projection = r.projection;
+        if (r.verdict && r.opening_verdict == null) patch.opening_verdict = r.verdict;
+        if (r.projection != null && r.opening_projection == null) patch.opening_projection = r.projection;
       }
       const pr = await patchPickLive(r.pick_id, patch, state);
       if (pr.ok) superseded++;
@@ -878,7 +980,15 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
       material.push(...missing.map((r) => ({ pickId: r.pick_id, reasons: ['missing_from_slate'], player: r.player, market: r.market, side: r.side })));
     }
   }
-  return { ok: true, updated, rescored: pending.length, superseded, material };
+  if (toLock.length) {
+    const seen = new Set();
+    await mapPool(toLock, RESCORE_CONCURRENCY, async ({ pickId, row, tipAt }) => {
+      if (!state.withLock || seen.has(pickId)) return;
+      seen.add(pickId);
+      await patchPickLive(pickId, lockPatchFromRow(row, tipAt), state);
+    });
+  }
+  return { ok: true, updated, rescored: pending.length, superseded, material, frozen };
 }
 
 // Back-compat name used by older comments / tests that only cared about CLV.
@@ -886,10 +996,24 @@ async function updateLatestLines(picks) {
   return refreshLoggedPicks(picks);
 }
 
-export async function logPicks(picks) {
+export async function logPicks(picks, { schedule = undefined, now = null } = {}) {
   if (!logConfigured() || !picks || !picks.length) return 0;
-  const nowIso = new Date().toISOString();
-  const state = { withContext: true, withClv: true, withVerdict: true, withVerdictSide: true, withRescore: true, withPhase1: true };
+  const clock = now || new Date();
+  const dates = [...new Set((picks || []).map((p) => p.date).filter(Boolean))];
+  const scheduleById = await resolveScheduleIndex(dates, schedule);
+  // Do not first-capture a prop after its game has tipped. Existing pre-tip rows
+  // stay frozen by refreshLoggedPicks below.
+  const allPicks = picks;
+  const openPicks = (picks || []).filter((p) => !pickHasStarted(p, scheduleById, clock));
+  if (!openPicks.length) {
+    try {
+      await refreshLoggedPicks(allPicks, { schedule, now: clock });
+    } catch (e) { console.warn('[nba prop-log] live rescore error:', writeErrorMessage(e)); }
+    return 0;
+  }
+  picks = openPicks;
+  const nowIso = clock.toISOString();
+  const state = { withContext: true, withClv: true, withVerdict: true, withVerdictSide: true, withRescore: true, withPhase1: true, withLock: true };
   const build = () => {
     let rows = picks.map((p) => toLogRow(p, state));
     if (state.withClv) {
@@ -939,7 +1063,7 @@ export async function logPicks(picks) {
   }
   if (!r.ok) throw new Error(`prop-log write ${r.status}: ${r.body}`);
   try {
-    const u = await refreshLoggedPicks(picks, state);
+    const u = await refreshLoggedPicks(allPicks, { ...state, schedule, now: clock });
     if (!u.ok && !isMissingClvColumn(u.status, u.body) && !isMissingRescoreColumn(u.status, u.body)) {
       console.warn('[nba prop-log] live rescore failed:', u.status, u.body);
     }
@@ -967,12 +1091,16 @@ export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) 
     }
     return { ok: true, rows };
   };
-  let got = await readCols('market,side,regime,signals,result,line,actual,verdict');
+  let got = await readCols('pick_id,date,game_id,market,side,regime,signals,result,line,latest_line,actual,verdict,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side');
+  if (!got.ok && isMissingLockColumn(got.status, got.body)) {
+    got = await readCols('pick_id,date,game_id,market,side,regime,signals,result,line,latest_line,actual,verdict,projection,opening_verdict,opening_projection,rescored_at');
+  }
   if (!got.ok && isMissingVerdictColumn(got.status, got.body)) {
     got = await readCols('market,side,regime,signals,result,line,actual');
   }
   if (!got.ok) return [];
-  return got.rows.filter(isBetLogRow).map((r) => ({
+  const overlaid = await overlayPretipReads(got.rows);
+  return overlaid.filter(isBetLogRow).map((r) => ({
     market: r.market, side: r.side, regime: r.regime || 'settled', signalsFired: r.signals || [],
     result: r.result, line: r.line != null ? Number(r.line) : null, actual: r.actual != null ? Number(r.actual) : null,
     verdict: normalizeVerdict(r.verdict),
@@ -981,8 +1109,8 @@ export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) 
 
 // Columns the nightly grader needs. `player` is the name fallback when player_id
 // misses the box (readUngraded used to omit it, so that fallback never ran).
-const UNGRADED_COLUMNS = 'pick_id,date,player,player_id,market,side,line,analysis_context';
-const UNGRADED_COLUMNS_NO_CONTEXT = 'pick_id,date,player,player_id,market,side,line';
+const UNGRADED_COLUMNS = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,verdict,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,analysis_context';
+const UNGRADED_COLUMNS_NO_CONTEXT = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,verdict,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_line';
 // pick_id is the primary key. Offset pages are not stable without this order:
 // PostgREST's default 1000-row cap would skip or repeat rows, and a retry of a
 // large slate could leave the same props ungraded.
@@ -992,11 +1120,13 @@ export async function readUngraded(dates) {
   if (!logConfigured()) return [];
   const dateFilter = (dates && dates.length) ? `&date=in.(${dates.map(encodeURIComponent).join(',')})` : '';
   const withCtx = await readAll(`select=${UNGRADED_COLUMNS}&result=is.null${dateFilter}&${UNGRADED_ORDER}`);
-  if (withCtx.ok) return withCtx.rows;
-  // analysis_context may be missing on older schemas; grading still proceeds.
+  if (withCtx.ok) return overlayPretipReads(withCtx.rows);
+  // analysis_context / lock columns may be missing on older schemas; grading still proceeds.
   // player + order stay on the fallback so name matching and page boundaries do too.
   const r = await readAll(`select=${UNGRADED_COLUMNS_NO_CONTEXT}&result=is.null${dateFilter}&${UNGRADED_ORDER}`);
-  return r.ok ? r.rows : [];
+  if (r.ok) return overlayPretipReads(r.rows);
+  const legacy = await readAll(`select=pick_id,date,player,player_id,market,side,line&result=is.null${dateFilter}&${UNGRADED_ORDER}`);
+  return legacy.ok ? legacy.rows : [];
 }
 
 function gradeFields(result, actual) {
@@ -1143,18 +1273,76 @@ async function readAll(query) {
   return { ok: true, rows };
 }
 
+async function readHistoryForPicks(pickIds) {
+  const ids = (pickIds || []).filter(Boolean);
+  if (!ids.length || !logConfigured()) return {};
+  const byPick = {};
+  const chunkSize = 40;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const inList = chunk.map((x) => '"' + String(x).replace(/"/g, '') + '"').join(',');
+    try {
+      const res = await supabaseFetch(`${BASE}/rest/v1/${HISTORY_TABLE}?select=pick_id,captured_at,verdict,verdict_side,projection,line,latest_line&pick_id=in.(${encodeURIComponent(inList)})&order=captured_at.asc`, { headers: h() });
+      if (!res.ok) return byPick;
+      const rows = await res.json().catch(() => []);
+      for (const r of rows || []) {
+        if (!r || !r.pick_id) continue;
+        (byPick[r.pick_id] = byPick[r.pick_id] || []).push(r);
+      }
+    } catch (_) {
+      return byPick;
+    }
+  }
+  return byPick;
+}
+
+// Overlay the last pre-tip verdict / projection / line onto rows whose live
+// fields were rewritten after tip. Safe no-op when nothing was rescored.
+export async function overlayPretipReads(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return list;
+  const needs = list.filter((r) => r && (r.locked_at || r.rescored_at));
+  if (!needs.length) return list;
+  const dates = [...new Set(needs.map((r) => r.date).filter(Boolean))];
+  const byDate = await loadSchedulesForDates(dates);
+  const scheduleById = {};
+  for (const date of Object.keys(byDate)) Object.assign(scheduleById, indexSchedule(byDate[date]));
+  const postTipIds = [];
+  for (const r of needs) {
+    if (r.locked_at) continue;
+    const game = gameForPick(r, scheduleById);
+    const tipAt = tipAtForGame(game);
+    if (rowAlreadyPostTip(r, tipAt)) postTipIds.push(r.pick_id);
+  }
+  const history = postTipIds.length ? await readHistoryForPicks(postTipIds) : {};
+  return list.map((r) => {
+    if (!r) return r;
+    const game = gameForPick(r, scheduleById);
+    const tipAt = tipAtForGame(game);
+    return applyPretipRead(r, { historyRows: history[r.pick_id] || [], tipAt });
+  });
+}
+
+export function pretipGradeLine(row) {
+  if (!row) return null;
+  if (row.locked_line != null) return Number(row.locked_line);
+  if (row.latest_line != null) return Number(row.latest_line);
+  return row.line != null ? Number(row.line) : null;
+}
+
 // Every logged row for one slate date (graded or not).
 export async function readRowsForDate(date) {
   const q = (cols) => `select=${cols}&date=eq.${encodeURIComponent(date)}&order=pick_id.asc`;
-  const base = 'pick_id,date,player,player_id,market,side,line,projection,logged_at,result,actual';
+  const base = 'pick_id,date,game_id,player,player_id,market,side,line,latest_line,projection,logged_at,result,actual,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line,locked_verdict_side';
   const r = await readAll(q(base + ',verdict,verdict_side'));
+  if (r.ok) return { ...r, verdictAvailable: true, rows: await overlayPretipReads(r.rows) };
   if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {
-    const noSide = await readAll(q(base + ',verdict'));
+    const noSide = await readAll(q('pick_id,date,player,player_id,market,side,line,projection,logged_at,result,actual,verdict'));
     if (noSide.ok) return { ...noSide, verdictAvailable: true, rows: noSide.rows.map((x) => ({ ...x, verdict_side: x.verdict_side || null })) };
   }
   // Before the verdict migration is applied, read the legacy columns instead.
   if (!r.ok && /prop-log read (400|404)/.test(r.error || '')) {
-    const legacy = await readAll(q(base));
+    const legacy = await readAll(q('pick_id,date,player,player_id,market,side,line,projection,logged_at,result,actual'));
     if (legacy.ok) return { ...legacy, verdictAvailable: false, rows: legacy.rows.map((x) => ({ ...x, verdict: null })) };
   }
   return { ...r, verdictAvailable: r.ok ? true : undefined };
@@ -1185,8 +1373,11 @@ export function tallyByVerdict(rows) {
 
 // Settled rows (win/loss/push/void) on or before a date, for the rolling record.
 export async function readSettledThrough(date) {
-  const full = await readAll(`select=date,result,verdict&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
-  if (full.ok || !/prop-log read (400|404)/.test(full.error || '')) return full;
+  const full = await readAll(`select=pick_id,date,game_id,result,verdict,line,latest_line,projection,opening_verdict,opening_projection,rescored_at,locked_at,locked_verdict,locked_projection,locked_line&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
+  if (full.ok) return { ...full, rows: await overlayPretipReads(full.rows) };
+  const noLock = await readAll(`select=pick_id,date,game_id,result,verdict,line,latest_line,projection,opening_verdict,opening_projection,rescored_at&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
+  if (noLock.ok) return { ...noLock, rows: await overlayPretipReads(noLock.rows) };
+  if (!/prop-log read (400|404)/.test(full.error || '')) return full;
   return readAll(`select=date,result&result=in.(win,loss,push,void)&date=lte.${encodeURIComponent(date)}&order=pick_id.asc`);
 }
 
@@ -1213,4 +1404,4 @@ export function groupGradedByContext(rows) {
   return out;
 }
 
-export default { logConfigured, logPicks, refreshLoggedPicks, readGradedHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext, materialChangeReasons, teammatesOutKey, LINE_MOVE_POINTS };
+export default { logConfigured, logPicks, refreshLoggedPicks, readGradedHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext, materialChangeReasons, teammatesOutKey, LINE_MOVE_POINTS, overlayPretipReads, pretipGradeLine };
