@@ -99,8 +99,9 @@ export default async function handler(req, res) {
           voided++;
           return;
         }
-        // Opening grade uses the first-capture line/side. Locked grade uses the
-        // last pre-tip recommendation (locked_*, else history overlay, else opening).
+        // Both grades use the row's logged `side`. Opening uses the first-capture
+        // line; locked uses the last pre-tip line (locked_*, else history, else
+        // opening). verdict_side is AVOID copy and is not the graded side.
         // `result` is written as the locked grade so public records stay aligned
         // with the recommendation shown before tip.
         const grades = gradeLoggedPick(p, actual);

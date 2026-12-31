@@ -123,7 +123,7 @@ export function marketLabel(m) {
 
 export function pickLine(r) {
   const res = publicResult(r);
-  const side = String(r.locked_verdict_side || r.verdict_side || r.side || '').toUpperCase();
+  const side = String(r.side || '').toUpperCase();
   const name = String(r.player || 'Unknown player');
   const line = r.locked_line != null ? r.locked_line : (r.latest_line != null ? r.latest_line : r.line);
   return RESULT_LABEL[res] + ' · ' + name + ' ' + side + ' ' + fmtNum(line) + ' ' + marketLabel(r.market) + ' → ' + fmtNum(r.actual);

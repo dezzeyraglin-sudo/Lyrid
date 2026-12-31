@@ -70,6 +70,25 @@ test('Hart opening and locked over 7 / actual 7 are both pushes', () => {
   assert.equal(grades.result, 'push');
 });
 
+test('AVOID rows grade the logged side even when verdict_side names the fade', () => {
+  const avoidOver = {
+    pick_id: '2026-12-30|fade|points|over',
+    side: 'over',
+    line: 20.5,
+    locked_line: 20.5,
+    verdict: 'AVOID',
+    verdict_side: 'under',
+    locked_verdict: 'AVOID',
+    locked_verdict_side: 'under',
+  };
+  // actual 24 beats the logged over; flipping to verdict_side under would call it a loss.
+  const grades = P.gradeLoggedPick(avoidOver, 24);
+  assert.equal(P.lockedGradeSide(avoidOver), 'over');
+  assert.equal(grades.opening_result, 'win');
+  assert.equal(grades.locked_result, 'win');
+  assert.equal(grades.result, 'win');
+});
+
 test('locked grade falls back to the last pre-tip history snapshot, then opening', () => {
   const rewritten = {
     ...LENDEBORG,
@@ -114,6 +133,11 @@ test('public tally uses locked_result and keeps opening_result for audit', () =>
   const opening = tally(rows.map((r) => ({ ...r, locked_result: null, result: r.opening_result })));
   assert.equal(opening.record, '0-0-2');
   assert.equal(pickLine(rows[0]), 'W · Yaxel Lendeborg OVER 6.5 REB → 7');
+  assert.equal(pickLine({
+    player: 'Fade Guy', market: 'points', side: 'over', line: 20.5, locked_line: 20.5,
+    verdict_side: 'under', locked_verdict_side: 'under', actual: 24,
+    result: 'win', locked_result: 'win',
+  }), 'W · Fade Guy OVER 20.5 PTS → 24');
 });
 
 test('digest fallback prefers locked_result when actual is missing', () => {
@@ -188,6 +212,10 @@ test('backfill recomputes both grades from stored actuals and ends in ROLLBACK',
   assert.match(sql, /Hart/);
   assert.match(sql, /nba_prop_log_history/);
   assert.match(sql, /ROLLBACK/);
+  assert.match(sql, /before_record/);
+  assert.match(sql, /after_record/);
+  assert.match(sql, /p\.side = 'over'/);
+  assert.doesNotMatch(sql, /coalesce\(p\.locked_verdict_side, p\.verdict_side, p\.side\) as locked_side/);
   assert.doesNotMatch(sql, /select \*/i);
 });
 
