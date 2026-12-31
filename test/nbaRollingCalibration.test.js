@@ -13,7 +13,8 @@ import {
   rawProjectionOf,
   median,
 } from '../api/_lib/nba/marketCalibration.js';
-import { MARKET_CALIBRATION } from '../api/_lib/nba/nbaMarketCalibration.config.js';
+import { MARKET_CALIBRATION, NBA_LIVE_MARKET_CALIBRATION } from '../api/_lib/nba/nbaMarketCalibration.config.js';
+import { stampShadowMarketCalibration } from '../api/_lib/nba/marketCalibration.js';
 import {
   fitSuspiciousEdgeThresholds,
   applySuspiciousEdgeCheck,
@@ -152,6 +153,21 @@ await test('pick_id keeps the engine side after a calibration flip', () => {
   assert.equal(picks[0].side, 'under');
 });
 
+await test('live calibration flag defaults off and shadow stamp does not change the published projection', () => {
+  assert.equal(NBA_LIVE_MARKET_CALIBRATION, false);
+  assert.equal(MARKET_CALIBRATION.live, false);
+  const fitted = fitRollingMedianCalibration(biasedHistory(), { beforeDate: '2026-12-22' });
+  const [row] = stampShadowMarketCalibration([{
+    market: 'points', projection: 20, line: 18.5, side: 'over', verdict: 'TAKE', isBet: true,
+  }], fitted);
+  assert.equal(row.projection, 20);
+  assert.equal(row.side, 'over');
+  assert.equal(row.verdict, 'TAKE');
+  assert.ok(row.marketCalibration.factor < 1);
+  assert.ok(row.marketCalibration.calibratedProjection < 20);
+  assert.equal(row.marketCalibration.live, false);
+});
+
 await test('suspicious edge drops TAKE and NUKE and records the recheck reason', () => {
   const history = biasedHistory().map((r, i) => ({
     ...r,
@@ -176,6 +192,19 @@ await test('suspicious edge drops TAKE and NUKE and records the recheck reason',
   assert.equal(nukeBlockReason({
     verdict: 'TAKE', isBet: true, dataQualityFlag: true, market: 'points', verdictSide: 'under',
   }), 'suspicious_edge');
+
+  const shadowOnly = applySuspiciousEdgeCheck({
+    market: 'points', projection: 20, line: 18.5, verdict: 'TAKE', isBet: true,
+    nuke: true, verdictReason: 'Best bet on the board', shadowTags: [],
+    marketCalibration: { calibratedProjection: 30 },
+  }, { markets: { points: { threshold: 0.20, source: 'market' } }, percentile: 95 }, { demote: false });
+  assert.equal(shadowOnly.suspiciousEdge.flagged, true);
+  assert.equal(shadowOnly.suspiciousEdge.shadowOnly, true);
+  assert.equal(shadowOnly.dataQualityFlag, false);
+  assert.equal(shadowOnly.verdict, 'TAKE');
+  assert.equal(shadowOnly.isBet, true);
+  assert.equal(shadowOnly.nuke, true);
+  assert.ok(shadowOnly.shadowTags.includes('suspicious_edge'));
 });
 
 await test('shadow tags cover the four AVOID segments and high-edge overs without changing verdicts', () => {
@@ -272,9 +301,11 @@ await test('L10 median ignores the current game and later dates', () => {
 });
 
 await test('analyze, rescan, and report scripts stay wired; reports never select *', () => {
-  assert.equal(LIVE_VARIANT, 'cal');
+  assert.equal(LIVE_VARIANT, 'a');
   const analyze = fs.readFileSync(path.join(__dirname, '../api/nba/analyze.js'), 'utf8');
+  assert.match(analyze, /NBA_LIVE_MARKET_CALIBRATION/);
   assert.match(analyze, /fitRollingMedianCalibration/);
+  assert.match(analyze, /stampShadowMarketCalibration/);
   assert.match(analyze, /readProjectionCalibrationHistory/);
   assert.match(analyze, /applySuspiciousEdgeCheckToRows/);
   assert.match(analyze, /attachAvoidBoardShadowTagsToRows/);

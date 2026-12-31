@@ -80,4 +80,4 @@ Each analyzed prop stores:
 - `variant_reads.minutes`
 - `shadow_tags` includes `minutes_shadow`
 
-No migration. Existing jsonb columns are used. Calibration is not refit. Live rolling calibration from #46 is unchanged here. Grading helpers from open #45 and #47 are untouched.
+No migration. Existing jsonb columns are used. Calibration is not refit. Live market calibration stays behind the default-off flag from #48. Logged-side grading from #45 is unchanged. Open #47 is left alone.

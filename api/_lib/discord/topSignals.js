@@ -142,7 +142,7 @@ export function gradeSignal(sig, rows) {
   if (res === 'void') { out.result = 'void'; return out; }
   if (log.actual == null || log.actual === '') {
     const lockedLine = log.locked_line != null ? log.locked_line : log.line;
-    const lockedSide = String(log.locked_verdict_side || log.verdict_side || log.side || '').toLowerCase();
+    const lockedSide = String(log.side || '').toLowerCase();
     out.result = ['win', 'loss', 'push'].includes(res) && Number(lockedLine) === Number(out.line) &&
       lockedSide === sig.side ? res : null;
     return out;

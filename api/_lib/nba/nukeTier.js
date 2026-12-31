@@ -170,7 +170,7 @@ export async function readNukeHistory({ beforeDate = null, limit = 4000 } = {}) 
       player: r.player,
       player_id: r.player_id,
       market: r.market,
-      side: r.locked_verdict_side || r.verdict_side || r.side,
+      side: r.side,
       verdict: r.locked_verdict || r.verdict,
       result: r.locked_result || r.result,
     }));

@@ -23,9 +23,10 @@
 //       -- live rescore columns (supabase/migrations/20261230_nba_prop_log_rescore.sql)
 //     opening_result, locked_result
 //       -- dual grades (supabase/migrations/20261231_nba_prop_log_dual_grades.sql)
-//       -- opening_result: opening line + opening side
-//       -- locked_result: last pre-tip line + side (locked_*, else history, else opening)
+//       -- opening_result: logged side vs opening line
+//       -- locked_result: logged side vs last pre-tip line (locked_line, else history, else opening)
 //       -- result: public alias of locked_result (backward compatible)
+//       -- verdict_side is AVOID copy ("Avoid Under") and is not the graded side
 //     );
 //   nba_prop_log_history stores opening + material rescore snapshots.
 //   create index if not exists nba_prop_log_grade on nba_prop_log (date, result);
@@ -317,7 +318,7 @@ export function analysisContextOf(p) {
     injurySnapshot: (p.injurySnapshotId || p.injurySnapshotAt)
       ? { id: p.injurySnapshotId || null, capturedAt: p.injurySnapshotAt || null }
       : (p.injurySnapshot || null),
-    liveVariant: p.liveVariant || 'cal',
+    liveVariant: p.liveVariant || 'a',
     variants: p.variants || null,
     shadowTags: Array.isArray(p.shadowTags) ? p.shadowTags : null,
     promotionReason: p.promotionReason || null,
@@ -411,7 +412,7 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
         row.variant_reads = { ...row.variant_reads, minutes };
       }
     }
-    row.live_variant = p.liveVariant || 'cal';
+    row.live_variant = p.liveVariant || 'a';
     row.promotion_reason = p.promotionReason || null;
   }
   return row;
@@ -479,7 +480,7 @@ export function slateLogPicks(rows, date) {
     spread: c.spread ?? null,
     injurySnapshotId: c.injurySnapshotId || (c.injurySnapshot && c.injurySnapshot.id) || null,
     injurySnapshotAt: c.injurySnapshotAt || (c.injurySnapshot && c.injurySnapshot.capturedAt) || null,
-    liveVariant: c.liveVariant || 'cal',
+    liveVariant: c.liveVariant || 'a',
     variants: c.variants || null,
     shadowTags: c.shadowTags || null,
     promotionReason: c.promotionReason || null,
@@ -1159,7 +1160,7 @@ export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) 
   // Calibration / public bet-board feed uses the locked pre-tip grade and line.
   return overlaid.filter(isBetLogRow).map((r) => ({
     market: r.market,
-    side: lockedGradeSide(r) || r.side,
+    side: r.side,
     regime: r.regime || 'settled',
     signalsFired: r.signals || [],
     result: publicGrade(r),
@@ -1395,6 +1396,8 @@ export function gradeSide(side, actual, line) {
 }
 
 // Opening capture: `line` and `side` are never rewritten after first insert.
+// Each pick_id is one logged side of a prop. Grade that side. verdict_side can
+// differ on AVOID rows ("Avoid Under") and must not flip the grade.
 export function openingGradeLine(row) {
   return row && row.line != null ? Number(row.line) : null;
 }
@@ -1403,14 +1406,8 @@ export function openingGradeSide(row) {
   return normalizeSide(row && row.side);
 }
 
-// Locked pre-tip recommendation. Prefer frozen locked_* fields, then the
-// overlayPretipReads values (history snapshot or opening fallback), then the
-// logged side / pretip line.
 export function lockedGradeSide(row) {
-  if (!row) return null;
-  return normalizeSide(row.locked_verdict_side)
-    || normalizeSide(row.verdict_side)
-    || normalizeSide(row.side);
+  return openingGradeSide(row);
 }
 
 export function gradeOpening(row, actual) {

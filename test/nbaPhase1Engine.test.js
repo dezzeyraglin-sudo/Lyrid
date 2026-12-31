@@ -184,7 +184,7 @@ await test('prop log stores snapshot id and variant reads, including AVOID rows'
     player: 'Austin Reaves', playerId: 1, market: 'pts_rebs', side: 'under',
     line: 32.5, projection: 30.7, verdict: 'AVOID', verdictSide: 'under',
     injurySnapshotId: 'nba-inj-2026-12-27-abc', injurySnapshotAt: '2026-12-27T20:00:00.000Z',
-    liveVariant: 'cal',
+    liveVariant: 'a',
     variants: {
       a: { verdict: 'TAKE', projection: 30.7 },
       b: { verdict: 'AVOID', projection: 33.1 },
@@ -197,11 +197,11 @@ await test('prop log stores snapshot id and variant reads, including AVOID rows'
   assert.equal(row.variant_reads.b.verdict, 'AVOID');
   assert.equal(row.analysis_context.injurySnapshot.id, 'nba-inj-2026-12-27-abc');
   assert.equal(row.analysis_context.variants.a.verdict, 'TAKE');
-  assert.equal(row.live_variant, 'cal');
+  assert.equal(row.live_variant, 'a');
 });
 
-await test('live board default is calibrated and analyze.js still uses one slate injury snapshot', () => {
-  assert.equal(LIVE_VARIANT, 'cal');
+await test('live board default is uncalibrated variant a and analyze.js still uses one slate injury snapshot', () => {
+  assert.equal(LIVE_VARIANT, 'a');
   const src = fs.readFileSync(path.join(__dirname, '../api/nba/analyze.js'), 'utf8');
   assert.match(src, /buildInjurySnapshot/);
   assert.match(src, /buildVariantReads/);

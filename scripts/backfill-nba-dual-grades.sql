@@ -6,10 +6,15 @@
 -- and scripts/repair-nba-pretip-reads-2026-12-30.sql before this backfill so
 -- locked_* is populated for rows rewritten after tip.
 --
--- Opening grade: opening `side` vs opening `line`.
--- Locked grade: locked_verdict_side (else verdict_side, else side) vs
--- locked_line (else last history snapshot at/before locked_at, else
--- latest_line, else opening line).
+-- Both grades use the row's logged `side`. pick_id is date|player|market|side,
+-- so each row is one side of a prop. Opening grade uses opening `line`.
+-- Locked grade uses locked_line (else last history snapshot at/before
+-- locked_at, else latest_line, else opening line).
+--
+-- verdict_side / locked_verdict_side are not used for grading. On AVOID rows
+-- verdict_side can name the opposite side ("Avoid Under"); that opposite side
+-- already has its own logged row.
+--
 -- Void rows stay void on both grades. `result` is rewritten to locked_result
 -- so the public alias matches the locked pre-tip grade.
 --
@@ -31,6 +36,7 @@ select
   p.result as current_result,
   p.opening_verdict,
   p.locked_verdict,
+  p.verdict,
   p.verdict_side,
   p.locked_verdict_side
 from public.nba_prop_log p
@@ -48,8 +54,10 @@ with graded as (
     p.pick_id,
     p.player,
     p.market,
-    p.side as opening_side,
-    coalesce(p.locked_verdict_side, p.verdict_side, p.side) as locked_side,
+    p.side,
+    p.verdict_side,
+    p.locked_verdict_side,
+    coalesce(p.locked_verdict, p.verdict, 'UNKNOWN') as verdict,
     p.line as opening_line,
     coalesce(
       p.locked_line,
@@ -73,17 +81,17 @@ with graded as (
       when coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line) is null then null
       when p.actual = coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line) then 'push'
       when (
-        coalesce(p.locked_verdict_side, p.verdict_side, p.side) = 'over'
+        p.side = 'over'
         and p.actual > coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line)
       ) or (
-        coalesce(p.locked_verdict_side, p.verdict_side, p.side) = 'under'
+        p.side = 'under'
         and p.actual < coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line)
       ) then 'win'
       else 'loss'
     end as locked_result
   from public.nba_prop_log p
   left join lateral (
-    select hist.latest_line, hist.line, hist.verdict_side, hist.captured_at
+    select hist.latest_line, hist.line, hist.captured_at
     from public.nba_prop_log_history hist
     where hist.pick_id = p.pick_id
       and (
@@ -100,8 +108,10 @@ select
   pick_id,
   player,
   market,
-  opening_side,
-  locked_side,
+  side,
+  verdict,
+  verdict_side,
+  locked_verdict_side,
   opening_line,
   locked_line,
   actual,
@@ -114,6 +124,89 @@ where opening_result is distinct from locked_result
    or player ilike '%Lendeborg%'
    or player ilike '%Hart%'
 order by player, market, pick_id;
+
+-- ---------- preview: per-verdict before / after totals ----------
+-- before = currently stored `result`
+-- after  = locked_result graded on the logged `side` and locked/pre-tip line
+-- verdict_side columns show how many rows the previous backfill would have flipped.
+with graded as (
+  select
+    p.pick_id,
+    coalesce(p.locked_verdict, p.verdict, 'UNKNOWN') as verdict,
+    p.side,
+    p.verdict_side,
+    p.locked_verdict_side,
+    p.result as current_result,
+    case
+      when p.result = 'void' then 'void'
+      when p.actual is null then null
+      when coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line) is null then null
+      when p.actual = coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line) then 'push'
+      when (
+        p.side = 'over'
+        and p.actual > coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line)
+      ) or (
+        p.side = 'under'
+        and p.actual < coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line)
+      ) then 'win'
+      else 'loss'
+    end as locked_result,
+    case
+      when p.result = 'void' then 'void'
+      when p.actual is null then null
+      when coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line) is null then null
+      when p.actual = coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line) then 'push'
+      when (
+        coalesce(p.locked_verdict_side, p.verdict_side, p.side) = 'over'
+        and p.actual > coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line)
+      ) or (
+        coalesce(p.locked_verdict_side, p.verdict_side, p.side) = 'under'
+        and p.actual < coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line)
+      ) then 'win'
+      else 'loss'
+    end as verdict_side_locked_result
+  from public.nba_prop_log p
+  left join lateral (
+    select hist.latest_line, hist.line, hist.captured_at
+    from public.nba_prop_log_history hist
+    where hist.pick_id = p.pick_id
+      and (
+        (p.locked_at is not null and hist.captured_at <= p.locked_at)
+        or (p.locked_at is null and p.rescored_at is not null and hist.captured_at < p.rescored_at)
+        or (p.locked_at is null and p.rescored_at is null)
+      )
+    order by hist.captured_at desc
+    limit 1
+  ) h on true
+  where p.result in ('win', 'loss', 'push', 'void')
+)
+select
+  verdict,
+  count(*) as rows,
+  count(*) filter (where current_result = 'win') as before_wins,
+  count(*) filter (where current_result = 'loss') as before_losses,
+  count(*) filter (where current_result = 'push') as before_pushes,
+  count(*) filter (where current_result = 'void') as before_voids,
+  (count(*) filter (where current_result = 'win'))::text
+    || '-' || (count(*) filter (where current_result = 'loss'))::text
+    || '-' || (count(*) filter (where current_result = 'push'))::text as before_record,
+  count(*) filter (where locked_result = 'win') as after_wins,
+  count(*) filter (where locked_result = 'loss') as after_losses,
+  count(*) filter (where locked_result = 'push') as after_pushes,
+  count(*) filter (where locked_result = 'void') as after_voids,
+  (count(*) filter (where locked_result = 'win'))::text
+    || '-' || (count(*) filter (where locked_result = 'loss'))::text
+    || '-' || (count(*) filter (where locked_result = 'push'))::text as after_record,
+  count(*) filter (where current_result is distinct from locked_result) as result_changes,
+  count(*) filter (
+    where coalesce(locked_verdict_side, verdict_side, side) is distinct from side
+  ) as rows_where_verdict_side_differs,
+  count(*) filter (
+    where locked_result is distinct from verdict_side_locked_result
+  ) as rows_flipped_if_graded_on_verdict_side
+from graded
+group by verdict
+order by verdict;
 
 begin;
 
@@ -133,17 +226,17 @@ with graded as (
       when coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line) is null then p.locked_result
       when p.actual = coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line) then 'push'
       when (
-        coalesce(p.locked_verdict_side, h.verdict_side, p.verdict_side, p.side) = 'over'
+        p.side = 'over'
         and p.actual > coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line)
       ) or (
-        coalesce(p.locked_verdict_side, h.verdict_side, p.verdict_side, p.side) = 'under'
+        p.side = 'under'
         and p.actual < coalesce(p.locked_line, h.latest_line, h.line, p.latest_line, p.line)
       ) then 'win'
       else 'loss'
     end as locked_result
   from public.nba_prop_log p
   left join lateral (
-    select hist.latest_line, hist.line, hist.verdict_side, hist.captured_at
+    select hist.latest_line, hist.line, hist.captured_at
     from public.nba_prop_log_history hist
     where hist.pick_id = p.pick_id
       and (
@@ -172,4 +265,4 @@ where p.pick_id = g.pick_id;
 --   and (player ilike '%Lendeborg%' or player ilike '%Hart%');
 
 rollback;
--- COMMIT;  -- owner: uncomment after preview + Lendeborg/Hart check look right
+-- COMMIT;  -- owner: uncomment after preview + per-verdict totals look right
