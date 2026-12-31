@@ -626,6 +626,104 @@ function liveFieldsDiffer(existing, pick) {
   return materialChangeReasons(existing, pick).length > 0;
 }
 
+function jsonKey(value) {
+  try { return JSON.stringify(value == null ? null : value); } catch (_) { return String(value); }
+}
+
+export function pickHasShadowMinutes(pick) {
+  return !!(pick && (pick.minutesShadow || pick.shadowMinutes || (pick.variants && pick.variants.minutes)));
+}
+
+export function shadowFieldsOf(src) {
+  if (!src) return null;
+  const ctx = src.analysis_context || src.analysisContext || analysisContextOf(src) || {};
+  const minutesShadow = ctx.minutesShadow || src.minutesShadow || src.shadowMinutes || null;
+  const inputs = minutesShadow && minutesShadow.inputs ? minutesShadow.inputs : {};
+  const rolePregame = ctx.role && ctx.role.pregame ? ctx.role.pregame : (src.rolePregame || null);
+  const confirmed = rolePregame && rolePregame.confirmed ? rolePregame.confirmed : {};
+  const variantReads = src.variant_reads || src.variantReads || src.variants || {};
+  return {
+    minutesShadow,
+    shadowStatProjection: ctx.shadowStatProjection ?? src.shadowStatProjection ?? null,
+    spread: ctx.spread ?? src.spread ?? inputs.spread ?? null,
+    spreadCapturedAt: ctx.spreadCapturedAt || src.spreadCapturedAt || inputs.spreadCapturedAt || null,
+    confirmedStarter: inputs.confirmedStarter === true || inputs.confirmedStarter === false
+      ? inputs.confirmedStarter
+      : (confirmed.starter === true || confirmed.starter === false ? confirmed.starter : (src.confirmedStarter ?? null)),
+    lineupCapturedAt: inputs.lineupCapturedAt || null,
+    injurySnapshotAt: (ctx.injurySnapshot && ctx.injurySnapshot.capturedAt)
+      || src.injurySnapshotAt
+      || inputs.injuryCapturedAt
+      || null,
+    variantMinutes: variantReads && variantReads.minutes ? variantReads.minutes : (src.shadowMinutes || null),
+    shadowTags: Array.isArray(src.shadow_tags) ? src.shadow_tags
+      : (Array.isArray(src.shadowTags) ? src.shadowTags : null),
+  };
+}
+
+export function shadowFieldsDiffer(existing, pick) {
+  if (!pickHasShadowMinutes(pick)) return false;
+  const prev = shadowFieldsOf(existing) || {};
+  const next = shadowFieldsOf(pick) || {};
+  return jsonKey(prev.minutesShadow) !== jsonKey(next.minutesShadow)
+    || jsonKey(prev.shadowStatProjection) !== jsonKey(next.shadowStatProjection)
+    || jsonKey(prev.spread) !== jsonKey(next.spread)
+    || jsonKey(prev.spreadCapturedAt) !== jsonKey(next.spreadCapturedAt)
+    || jsonKey(prev.confirmedStarter) !== jsonKey(next.confirmedStarter)
+    || jsonKey(prev.lineupCapturedAt) !== jsonKey(next.lineupCapturedAt)
+    || jsonKey(prev.injurySnapshotAt) !== jsonKey(next.injurySnapshotAt)
+    || jsonKey(prev.variantMinutes) !== jsonKey(next.variantMinutes)
+    || (!(prev.shadowTags || []).includes('minutes_shadow') && pickHasShadowMinutes(pick));
+}
+
+function mergeShadowAnalysisContext(existingCtx, nextCtx) {
+  const prev = existingCtx && typeof existingCtx === 'object' ? existingCtx : {};
+  const next = nextCtx && typeof nextCtx === 'object' ? nextCtx : {};
+  const prevRole = prev.role && typeof prev.role === 'object' ? prev.role : {};
+  const prevPregame = prevRole.pregame && typeof prevRole.pregame === 'object' ? prevRole.pregame : null;
+  const nextPregame = next.role && next.role.pregame && typeof next.role.pregame === 'object' ? next.role.pregame : null;
+  let role = prev.role || null;
+  if (nextPregame && nextPregame.confirmed) {
+    role = {
+      ...prevRole,
+      pregame: {
+        ...(prevPregame || {}),
+        confirmed: nextPregame.confirmed,
+      },
+    };
+  }
+  return {
+    ...prev,
+    minutesShadow: next.minutesShadow != null ? next.minutesShadow : prev.minutesShadow,
+    shadowStatProjection: next.shadowStatProjection != null ? next.shadowStatProjection : prev.shadowStatProjection,
+    spread: next.spread != null ? next.spread : prev.spread,
+    spreadCapturedAt: next.spreadCapturedAt != null ? next.spreadCapturedAt : prev.spreadCapturedAt,
+    injurySnapshot: next.injurySnapshot != null ? next.injurySnapshot : prev.injurySnapshot,
+    role,
+  };
+}
+
+export function shadowPatchFromPick(pick, existing, state = {}) {
+  const row = toLogRow(pick, { withVerdict: false, withContext: true, withPhase1: true });
+  const patch = {};
+  if (state.withContext !== false) {
+    patch.analysis_context = mergeShadowAnalysisContext(existing && existing.analysis_context, row.analysis_context);
+  }
+  if (state.withPhase1 !== false) {
+    const prevReads = existing && existing.variant_reads && typeof existing.variant_reads === 'object' && !Array.isArray(existing.variant_reads)
+      ? existing.variant_reads : {};
+    const nextMinutes = (row.variant_reads && row.variant_reads.minutes)
+      || pick.shadowMinutes
+      || (pick.variants && pick.variants.minutes)
+      || null;
+    if (nextMinutes) patch.variant_reads = { ...prevReads, minutes: nextMinutes };
+    const tags = Array.isArray(existing && existing.shadow_tags) ? [...existing.shadow_tags] : [];
+    if (pickHasShadowMinutes(pick) && !tags.includes('minutes_shadow')) tags.push('minutes_shadow');
+    patch.shadow_tags = tags;
+  }
+  return patch;
+}
+
 // True when a PostgREST/Postgres error says an analysis-context column is missing
 // (supabase/migrations/20261222_nba_prop_log_analysis_context.sql not applied yet).
 export function isMissingContextColumn(status, body) {
@@ -721,20 +819,24 @@ async function postRowsChunked(rows) {
 // Writes `verdict` when the column exists. If the migration hasn't been applied
 // yet, PostgREST rejects the batch for the unknown column; retry once without
 // `verdict` so live logging keeps working, and warn so the migration gets run.
+const SHADOW_SELECT = ['analysis_context', 'variant_reads', 'shadow_tags'];
 const LIVE_SELECT = [
   'pick_id', 'date', 'game_id', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
   'injury_status', 'teammates_out', 'result',
   ...RESCORE_COLUMNS,
   ...LOCK_COLUMNS,
+  ...SHADOW_SELECT,
 ].join(',');
 const LIVE_SELECT_NO_LOCK = [
   'pick_id', 'date', 'game_id', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
   'injury_status', 'teammates_out', 'result',
   ...RESCORE_COLUMNS,
+  ...SHADOW_SELECT,
 ].join(',');
 const LIVE_SELECT_NO_RESCORE = [
   'pick_id', 'date', 'game_id', 'line', 'latest_line', 'side', 'verdict', 'verdict_side', 'projection',
   'injury_status', 'teammates_out', 'result',
+  ...SHADOW_SELECT,
 ].join(',');
 const LIVE_SELECT_CLV = 'pick_id,line,latest_line,verdict,projection,result,side';
 
@@ -928,7 +1030,7 @@ async function resolveScheduleIndex(dates, schedule) {
 // superseded / missing_from_slate rewrite.
 export async function refreshLoggedPicks(picks, { withClv = true, withContext = true, withVerdict = true, withVerdictSide = true, withRescore = true, withPhase1 = true, withLock = true, schedule = undefined, now: nowOpt = null } = {}) {
   const ids = (picks || []).map((p) => p.pickId).filter(Boolean);
-  if (!ids.length) return { ok: true, updated: 0, rescored: 0, material: [], frozen: 0 };
+  if (!ids.length) return { ok: true, updated: 0, rescored: 0, shadowUpdated: 0, material: [], frozen: 0 };
   const got = await readExistingPicks(ids);
   if (!got.ok) return got;
   const byId = {};
@@ -939,6 +1041,7 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
   const scheduleById = await resolveScheduleIndex(dates, schedule);
   const state = { withClv, withContext, withVerdict, withVerdictSide, withRescore, withPhase1, withLock };
   const pending = [];
+  const shadowPending = [];
   const history = [];
   const material = [];
   const toLock = [];
@@ -948,6 +1051,10 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
     if (!e) continue;
     if (e.result) continue;
     const started = pickHasStarted({ ...e, ...p, gameId: p.gameId || e.game_id, game_id: e.game_id || p.gameId }, scheduleById, clock);
+    if (e.locked_at) {
+      if (started) frozen++;
+      continue;
+    }
     if (started) {
       frozen++;
       const game = gameForPick({ ...e, ...p, gameId: p.gameId || e.game_id }, scheduleById);
@@ -959,7 +1066,11 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
     }
     const reasons = materialChangeReasons(e, p);
     const latestMissing = state.withClv && e.latest_line == null && p.line != null;
-    if (!liveFieldsDiffer(e, p) && !latestMissing) continue;
+    if (!liveFieldsDiffer(e, p) && !latestMissing) {
+      const shadowLoaded = e.analysis_context !== undefined || e.variant_reads !== undefined || e.shadow_tags !== undefined;
+      if (shadowLoaded && shadowFieldsDiffer(e, p)) shadowPending.push({ p, e });
+      continue;
+    }
     pending.push({ p, e, reasons });
     if (reasons.length) {
       material.push({ pickId: p.pickId, reasons, player: p.player, market: p.market, side: p.side });
@@ -969,6 +1080,7 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
     }
   }
   let updated = 0;
+  let shadowUpdated = 0;
   let failed = null;
   await mapPool(pending, RESCORE_CONCURRENCY, async ({ p, e, reasons }) => {
     if (failed) return;
@@ -978,6 +1090,16 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
     if (!r.ok) failed = r;
     else updated++;
   });
+  if (!failed) {
+    await mapPool(shadowPending, RESCORE_CONCURRENCY, async ({ p, e }) => {
+      if (failed) return;
+      const patch = shadowPatchFromPick(p, e, state);
+      if (!Object.keys(patch).length) return;
+      const r = await patchPickLive(p.pickId, patch, state);
+      if (!r.ok) failed = r;
+      else { updated++; shadowUpdated++; }
+    });
+  }
   if (failed) return { ok: false, status: failed.status, body: failed.body, updated };
   if (history.length) await writeHistory(history);
   if (toLock.length) {
@@ -1042,7 +1164,7 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
       await patchPickLive(pickId, lockPatchFromRow(row, tipAt), state);
     });
   }
-  return { ok: true, updated, rescored: pending.length, superseded, material, frozen };
+  return { ok: true, updated, rescored: pending.length, shadowUpdated, superseded, material, frozen };
 }
 
 // Back-compat name used by older comments / tests that only cared about CLV.
@@ -1653,4 +1775,4 @@ export function groupGradedByContext(rows) {
   return out;
 }
 
-export default { logConfigured, logPicks, refreshLoggedPicks, readGradedHistory, readProjectionCalibrationHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, tallyByOpeningVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext, materialChangeReasons, teammatesOutKey, LINE_MOVE_POINTS, overlayPretipReads, pretipGradeLine, openingGradeLine, openingGradeSide, lockedGradeSide, gradeOpening, gradeLocked, gradeLoggedPick, voidLoggedPick, publicGrade, openingGrade, withPublicGrade };
+export default { logConfigured, logPicks, refreshLoggedPicks, readGradedHistory, readProjectionCalibrationHistory, readUngraded, gradeOne, gradeSettled, gradeRoleContext, actualForMarket, gradeSide, readRowsForDate, readSettledThrough, tallyByVerdict, tallyByOpeningVerdict, normalizeVerdict, normalizeSide, isBetLogRow, slateLogPicks, toLogRow, deriveSignals, usageShiftOf, analysisContextOf, rolePregameOf, groupGradedByContext, materialChangeReasons, teammatesOutKey, LINE_MOVE_POINTS, overlayPretipReads, pretipGradeLine, openingGradeLine, openingGradeSide, lockedGradeSide, gradeOpening, gradeLocked, gradeLoggedPick, voidLoggedPick, publicGrade, openingGrade, withPublicGrade, pickHasShadowMinutes, shadowFieldsOf, shadowFieldsDiffer, shadowPatchFromPick };

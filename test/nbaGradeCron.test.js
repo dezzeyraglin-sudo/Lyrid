@@ -208,7 +208,7 @@ test('vercel.json runs nba-grade at 08:00 UTC and leaves other crons unchanged',
   assert.deepEqual(byPath['/api/cron/post-nba-results'], ['30 11 * * *', '30 12 * * *']);
   assert.deepEqual(byPath['/api/cron/grade-parlays'], ['0 9 * * *']);
   assert.deepEqual(byPath['/api/cron/post-digest'], ['0 17 * * *', '0 18 * * *']);
-  assert.deepEqual(byPath['/api/cron/nba-rescan'], ['*/30 18-23 * * *', '*/30 0-5 * * *']);
+  assert.deepEqual(byPath['/api/cron/nba-rescan'], ['*/30 15-17 * * *', '*/30 18-23 * * *', '*/30 0-5 * * *']);
 });
 
 test('08:00 UTC is 2:00 AM CST / 3:00 AM CDT and is already the next Chicago slate date', () => {

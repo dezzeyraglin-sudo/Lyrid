@@ -31,6 +31,10 @@
     },
     {
       "path": "/api/cron/nba-rescan",
+      "schedule": "*/30 15-17 * * *"
+    },
+    {
+      "path": "/api/cron/nba-rescan",
       "schedule": "*/30 18-23 * * *"
     },
     {
