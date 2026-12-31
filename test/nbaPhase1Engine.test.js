@@ -204,6 +204,9 @@ await test('live board default is variant a and analyze.js still uses one slate 
   const src = fs.readFileSync(path.join(__dirname, '../api/nba/analyze.js'), 'utf8');
   assert.match(src, /buildInjurySnapshot/);
   assert.match(src, /buildVariantReads/);
+  assert.match(src, /applyMaxeyRule/);
+  assert.match(src, /applyNukeTier/);
+  assert.match(src, /applyFunnelPromotions/);
   assert.match(src, /teammatesOut: teammatesOutFor/);
   assert.match(src, /injurySnapshot/);
   const rescan = fs.readFileSync(path.join(__dirname, '../api/cron/nba-rescan.js'), 'utf8');

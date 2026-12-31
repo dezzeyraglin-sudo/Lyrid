@@ -46,6 +46,8 @@ import {
   readPromotionHistory,
   readOpeningLines,
 } from '../_lib/nba/funnelPromotion.js';
+import { applyMaxeyRule, buildMaxeyTeams, readRecentAbsences } from '../_lib/nba/maxeyRule.js';
+import { applyNukeTier, buildNukeSegments, readNukeHistory } from '../_lib/nba/nukeTier.js';
 
 // America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
 export function todayISO(now = new Date()) { return chicagoDateISO(now); }
@@ -229,6 +231,8 @@ export function buildPlayerCards(rows) {
       verdict: r.verdict || null,
       verdictSide: r.verdictSide || null,
       verdictReason: r.verdictReason || null,
+      nuke: !!r.nuke,
+      maxeyRule: r.maxeyRule || null,
       // accuracy guards (teammate-out UNDER risk, 30%+ market gap, OVER bar)
       teammatesOut: r.teammatesOut || [],
       teammateOutRisk: !!r.teammateOutRisk,
@@ -292,6 +296,7 @@ export async function analyzeSlate(io) {
     gradedHistory = null, seasonStart = null, isPlayoffs = false,
     confirmedStarters = null, injurySnapshot = null,
     openingLines = null, promotionDemotion = null,
+    recentAbsences = null, nukeHistory = null,
   } = io;
 
   const snapshot = injurySnapshot || buildInjurySnapshot({
@@ -462,6 +467,9 @@ export async function analyzeSlate(io) {
       drivers: m.drivers || null,
       roleUncertain: !!(m.flags && m.flags.roleUncertain),
       rolePregame: m.rolePregame || null,
+      team: m.currentTeam || null,
+      usgPct: m.usgPct ?? (m.drivers && m.drivers.usgPct) ?? null,
+      seasonMpg: m.seasonMpg ?? null,
     };
   }
   const attach = (arr) => (arr || []).map((c) => {
@@ -476,6 +484,9 @@ export async function analyzeSlate(io) {
     const base = meta ? {
       ...c, teammatesOut: meta.teammatesOut, pos: meta.pos, archetype: meta.archetype, shotZone: meta.shotZone,
       recentForm: meta.recentForm, oppAdj: meta.oppAdj, matchup: meta.matchup, cardInfo: meta.cardInfo,
+      team: c.team || meta.team || null,
+      usgPct: c.usgPct ?? meta.usgPct ?? null,
+      seasonMpg: c.seasonMpg ?? meta.seasonMpg ?? null,
       injuryStatus: c.injuryStatus || meta.injuryStatus || null,
       injuryAvailable: c.injuryAvailable != null ? !!c.injuryAvailable : (meta.injuryAvailable != null ? !!meta.injuryAvailable : null),
       minutesFlags: c.minutesFlags || meta.minutesFlags || null,
@@ -610,10 +621,30 @@ export async function analyzeSlate(io) {
   };
   slateOut = applyFunnelPromotions(slateOut, promotionOpts);
   candOut = applyFunnelPromotions(candOut, promotionOpts);
+  const maxeyTeams = buildMaxeyTeams({
+    rosterIndex,
+    snapshot,
+    bbrefAdv,
+    slatePlayers: merged,
+    recentAbsences: recentAbsences || { ids: new Set(), names: new Set() },
+  });
+  slateOut = applyMaxeyRule(slateOut, maxeyTeams);
+  candOut = applyMaxeyRule(candOut, maxeyTeams);
+  const nukeSegments = buildNukeSegments(nukeHistory || gradedHistory || []);
+  const nukeOpts = { segments: nukeSegments, teamsByAbbr: maxeyTeams, openingLines: openingLines || {} };
+  slateOut = applyNukeTier(slateOut, nukeOpts);
+  candOut = applyNukeTier(candOut, nukeOpts);
   const verdictBoard = buildVerdictBoard(slateOut);
   // One best market per player on the ranked board lists (playerCards keep every market).
-  for (const k of ['take', 'lean']) verdictBoard[k] = dedupeBestPerPlayer(verdictBoard[k]);
-  verdictBoard.counts = { TAKE: verdictBoard.take.length, LEAN: verdictBoard.lean.length, AVOID: verdictBoard.avoid.length };
+  for (const k of ['nuke', 'take', 'lean']) {
+    if (verdictBoard[k]) verdictBoard[k] = dedupeBestPerPlayer(verdictBoard[k]);
+  }
+  verdictBoard.counts = {
+    NUKE: (verdictBoard.nuke || []).length,
+    TAKE: verdictBoard.take.length,
+    LEAN: verdictBoard.lean.length,
+    AVOID: verdictBoard.avoid.length,
+  };
   const bestBets = dedupeBestPerPlayer(candOut.filter((c) => c.isBet));
   const playerCards = buildPlayerCards(slateOut);
   // cardInfo lives on playerCards only — drop the per-row copies (~3x duplication)
@@ -709,9 +740,11 @@ export default async function handler(req, res) {
       console.warn('[nba injury-snapshot] persist skipped:', (e && e.message) || e);
     }
 
-    const [openingLines, promotionHistory] = await Promise.all([
+    const [openingLines, promotionHistory, recentAbsences, nukeHistory] = await Promise.all([
       readOpeningLines(date).catch(() => ({})),
       readPromotionHistory({}).catch(() => []),
+      readRecentAbsences(date).catch(() => ({ ids: new Set(), names: new Set() })),
+      readNukeHistory({ beforeDate: date }).catch(() => []),
     ]);
     const promotionDemotion = evaluateDemotion(promotionHistory);
 
@@ -720,7 +753,7 @@ export default async function handler(req, res) {
       bbrefAdv: advPack.byKey, bbrefTeams,
       fetchGameLog: espn.fetchPlayerGameLog,
       shotZoneIndex, gradedHistory, seasonStart, confirmedStarters,
-      injurySnapshot, openingLines, promotionDemotion,
+      injurySnapshot, openingLines, promotionDemotion, recentAbsences, nukeHistory,
     });
 
     // first-capture: log the full analyzed slate (TAKE / LEAN / AVOID) so the nightly

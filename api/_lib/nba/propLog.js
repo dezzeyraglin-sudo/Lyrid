@@ -190,6 +190,8 @@ export function deriveSignals(p) {
   if (preset) {
     const detector = detectorOf(p);
     if (detector && detector.funnelActive && !preset.includes('usage_funnel')) preset.push('usage_funnel');
+    if (p.maxeyRule && p.maxeyRule.block && !preset.includes('maxey_rule')) preset.push('maxey_rule');
+    if (p.nuke && !preset.includes('nuke')) preset.push('nuke');
     return [...new Set(preset)];
   }
   const tags = [];
@@ -209,6 +211,8 @@ export function deriveSignals(p) {
   if (p.listedOut || /^out$/i.test(String(p.injuryStatus || ''))) tags.push('listed_out');
   if (p.listedDoubtful || /^doubtful$/i.test(String(p.injuryStatus || ''))) tags.push('listed_doubtful');
   if (p.teammateOutRisk) tags.push('teammate_out_under_guard');
+  if (p.maxeyRule && p.maxeyRule.block) tags.push('maxey_rule');
+  if (p.nuke) tags.push('nuke');
   if (p.extremeEdgeWarning) tags.push('extreme_edge');
   if (p.overGuard) tags.push('over_guard');
   if (p.calibration && p.calibration.demoted) tags.push('calibration_demoted');
@@ -284,6 +288,9 @@ export function analysisContextOf(p) {
     variants: p.variants || null,
     shadowTags: Array.isArray(p.shadowTags) ? p.shadowTags : null,
     promotionReason: p.promotionReason || null,
+    nuke: p.nuke != null ? !!p.nuke : null,
+    nukeBlock: p.nukeBlock || null,
+    maxeyRule: p.maxeyRule || null,
   };
   return ctx;
 }
@@ -356,6 +363,12 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     row.injury_snapshot_at = p.injurySnapshotAt || (p.injurySnapshot && p.injurySnapshot.capturedAt) || null;
     row.variant_reads = p.variants || null;
     row.shadow_tags = Array.isArray(p.shadowTags) ? p.shadowTags : null;
+    if (p.nuke && !(row.shadow_tags || []).includes('nuke')) {
+      row.shadow_tags = [...(row.shadow_tags || []), 'nuke'];
+    }
+    if (p.maxeyRule && p.maxeyRule.block && !(row.shadow_tags || []).includes('maxey_rule')) {
+      row.shadow_tags = [...(row.shadow_tags || []), 'maxey_rule'];
+    }
     row.live_variant = p.liveVariant || 'a';
     row.promotion_reason = p.promotionReason || null;
   }
@@ -416,6 +429,9 @@ export function slateLogPicks(rows, date) {
     variants: c.variants || null,
     shadowTags: c.shadowTags || null,
     promotionReason: c.promotionReason || null,
+    nuke: c.nuke != null ? !!c.nuke : null,
+    nukeBlock: c.nukeBlock || null,
+    maxeyRule: c.maxeyRule || null,
     openingLine: c.openingLine ?? null,
     confirmedStarter: c.confirmedStarter != null ? c.confirmedStarter : null,
     confirmedSource: c.confirmedSource || null,
