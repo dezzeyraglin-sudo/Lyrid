@@ -308,6 +308,12 @@ export function analysisContextOf(p) {
       pregame: (() => { try { return rolePregameOf(p); } catch (_) { return null; } })(),
       postgame: null,
     },
+    minutesShadow: p.minutesShadow || p.shadowMinutes || null,
+    shadowStatProjection: p.shadowStatProjection ?? (p.shadowMinutes && p.shadowMinutes.projection) ?? null,
+    spread: p.spread ?? (p.minutesShadow && p.minutesShadow.inputs ? p.minutesShadow.inputs.spread : null) ?? null,
+    spreadCapturedAt: (p.minutesShadow && p.minutesShadow.inputs && p.minutesShadow.inputs.spreadCapturedAt)
+      || (p.shadowMinutes && p.shadowMinutes.inputs && p.shadowMinutes.inputs.spreadCapturedAt)
+      || null,
     injurySnapshot: (p.injurySnapshotId || p.injurySnapshotAt)
       ? { id: p.injurySnapshotId || null, capturedAt: p.injurySnapshotAt || null }
       : (p.injurySnapshot || null),
@@ -396,6 +402,15 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     if (p.maxeyRule && p.maxeyRule.block && !(row.shadow_tags || []).includes('maxey_rule')) {
       row.shadow_tags = [...(row.shadow_tags || []), 'maxey_rule'];
     }
+    if ((p.minutesShadow || p.shadowMinutes) && !(row.shadow_tags || []).includes('minutes_shadow')) {
+      row.shadow_tags = [...(row.shadow_tags || []), 'minutes_shadow'];
+    }
+    if (row.variant_reads && typeof row.variant_reads === 'object' && !Array.isArray(row.variant_reads)) {
+      const minutes = p.shadowMinutes || (p.variants && p.variants.minutes) || null;
+      if (minutes && row.variant_reads.minutes == null) {
+        row.variant_reads = { ...row.variant_reads, minutes };
+      }
+    }
     row.live_variant = p.liveVariant || 'cal';
     row.promotion_reason = p.promotionReason || null;
   }
@@ -458,6 +473,10 @@ export function slateLogPicks(rows, date) {
     matchup: c.matchup || null,
     recentForm: c.recentForm || null,
     rolePregame: c.rolePregame || null,
+    minutesShadow: c.minutesShadow || null,
+    shadowMinutes: c.shadowMinutes || null,
+    shadowStatProjection: c.shadowStatProjection ?? null,
+    spread: c.spread ?? null,
     injurySnapshotId: c.injurySnapshotId || (c.injurySnapshot && c.injurySnapshot.id) || null,
     injurySnapshotAt: c.injurySnapshotAt || (c.injurySnapshot && c.injurySnapshot.capturedAt) || null,
     liveVariant: c.liveVariant || 'cal',

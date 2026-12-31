@@ -51,6 +51,7 @@ import { applyNukeTier, buildNukeSegments, readNukeHistory } from '../_lib/nba/n
 import { fitRollingMedianCalibration, applyLiveMarketCalibration } from '../_lib/nba/marketCalibration.js';
 import { fitSuspiciousEdgeThresholds, applySuspiciousEdgeCheckToRows } from '../_lib/nba/suspiciousEdge.js';
 import { attachAvoidBoardShadowTagsToRows } from '../_lib/nba/avoidBoardShadow.js';
+import { attachShadowMinutesToSlate, compactMinutesShadow } from '../_lib/nba/shadowMinutesModel.js';
 
 // America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
 export function todayISO(now = new Date()) { return chicagoDateISO(now); }
@@ -362,6 +363,8 @@ export async function analyzeSlate(io) {
     }, 'NBA');
 
     m.gameId = game.gameId; m.date = date; m.tipoff = game.date || null; m.gameStatus = game.status || null;
+    m.spread = game.spread ?? null;
+    m.opponent = game.opponent || m.opponent || null;
     if (mm.ok) { m.projMinutes = mm.projMinutes; m.minutesCV = mm.cv; m.minutes = { flags: mm.flags }; }
     else m._minutesFail = mm.reason || mm.error || 'minutes ok:false'; // probe
     // Shadow-funnel rates only. Live minutes / projections stay on the model above.
@@ -423,6 +426,19 @@ export async function analyzeSlate(io) {
     merged.push(m);
   }
 
+  // Shadow minutes model. Live projMinutes, projections, and verdicts stay on
+  // the existing minutes model above. This only attaches a logged distribution.
+  try {
+    attachShadowMinutesToSlate(merged, {
+      snapshot,
+      confirmedStarters,
+      rosterIndex,
+      capturedAt: snapshot && snapshot.capturedAt ? snapshot.capturedAt : new Date().toISOString(),
+    });
+  } catch (e) {
+    console.warn('[nba shadow-minutes] attach failed; live board unchanged:', (e && e.message) || e);
+  }
+
   // Shadow usage-funnel read, computed after live minutes and before verdicts.
   // Attached only after TAKE / LEAN / AVOID so it cannot change a verdict.
   const funnelById = {};
@@ -477,6 +493,8 @@ export async function analyzeSlate(io) {
       drivers: m.drivers || null,
       roleUncertain: !!(m.flags && m.flags.roleUncertain),
       rolePregame: m.rolePregame || null,
+      minutesShadow: m.minutesShadow || null,
+      spread: m.spread ?? null,
       team: m.currentTeam || null,
       usgPct: m.usgPct ?? (m.drivers && m.drivers.usgPct) ?? null,
       seasonMpg: m.seasonMpg ?? null,
@@ -504,6 +522,8 @@ export async function analyzeSlate(io) {
       drivers: c.drivers || meta.drivers || null,
       roleUncertain: c.roleUncertain != null ? !!c.roleUncertain : !!meta.roleUncertain,
       rolePregame: c.rolePregame || meta.rolePregame || null,
+      minutesShadow: c.minutesShadow || meta.minutesShadow || null,
+      spread: c.spread ?? meta.spread ?? null,
     } : { ...c };
     return {
       ...base,
@@ -611,25 +631,45 @@ export async function analyzeSlate(io) {
       calibration,
       date,
       marketCfg: marketCalibration,
-    }).map((r) => ({
-      ...r,
-      injurySnapshotId: snapshot.id,
-      injurySnapshotAt: snapshot.capturedAt,
-    }));
+    }).map((r) => {
+      const shadow = compactMinutesShadow(r.minutesShadow, { market: r.market });
+      const tags = [...(r.shadowTags || [])];
+      if (shadow && !tags.includes('minutes_shadow')) tags.push('minutes_shadow');
+      return {
+        ...r,
+        minutesShadow: r.minutesShadow || null,
+        shadowMinutes: shadow,
+        shadowStatProjection: shadow && shadow.projection != null ? shadow.projection : null,
+        shadowTags: tags,
+        variants: { ...(r.variants || {}), minutes: shadow },
+        injurySnapshotId: snapshot.id,
+        injurySnapshotAt: snapshot.capturedAt,
+      };
+    });
     const variantByKey = {};
     for (const r of slateOut) variantByKey[`${r.playerId}|${r.market}|${r.side}|${r.line}`] = r;
     candOut = candOutLive.map((c) => {
       const hit = variantByKey[`${c.playerId}|${c.market}|${c.side}|${c.line}`];
-      return hit ? { ...c, variants: hit.variants, liveVariant: LIVE_VARIANT, shadowTags: hit.shadowTags, injurySnapshotId: snapshot.id, injurySnapshotAt: snapshot.capturedAt } : c;
+      return hit ? { ...c, variants: hit.variants, liveVariant: LIVE_VARIANT, shadowTags: hit.shadowTags, minutesShadow: hit.minutesShadow || c.minutesShadow || null, shadowMinutes: hit.shadowMinutes || null, shadowStatProjection: hit.shadowStatProjection ?? null, injurySnapshotId: snapshot.id, injurySnapshotAt: snapshot.capturedAt } : c;
     });
   } catch (e) {
     console.warn('[nba variants] scoring failed; live board unchanged:', (e && e.message) || e);
-    slateOut = slateOutLive.map((r) => ({
-      ...r,
-      liveVariant: LIVE_VARIANT,
-      injurySnapshotId: snapshot.id,
-      injurySnapshotAt: snapshot.capturedAt,
-    }));
+    slateOut = slateOutLive.map((r) => {
+      const shadow = compactMinutesShadow(r.minutesShadow, { market: r.market });
+      const tags = [...(r.shadowTags || [])];
+      if (shadow && !tags.includes('minutes_shadow')) tags.push('minutes_shadow');
+      return {
+        ...r,
+        liveVariant: LIVE_VARIANT,
+        minutesShadow: r.minutesShadow || null,
+        shadowMinutes: shadow,
+        shadowStatProjection: shadow && shadow.projection != null ? shadow.projection : null,
+        shadowTags: tags,
+        variants: { minutes: shadow },
+        injurySnapshotId: snapshot.id,
+        injurySnapshotAt: snapshot.capturedAt,
+      };
+    });
   }
   const regradeCalibrated = (rows) => attachNbaUsageFunnel(withVerdicts(guard((rows || []).map((c) => {
     const meta = c.playerId != null ? metaById[String(c.playerId)] : null;

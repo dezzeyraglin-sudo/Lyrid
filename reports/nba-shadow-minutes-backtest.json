@@ -1,0 +1,791 @@
+{
+  "version": "2026-12-31.minutes.1",
+  "window": {
+    "from": "2026-11-19",
+    "to": "2026-12-30",
+    "oosFrom": "2026-12-12"
+  },
+  "minutes": {
+    "all": {
+      "overall": {
+        "n": 4293,
+        "games": 275,
+        "shadow": {
+          "n": 4293,
+          "mae": 4.338,
+          "bias": -0.041
+        },
+        "last10": {
+          "n": 4293,
+          "mae": 4.384,
+          "bias": -0.43
+        },
+        "lyrid": {
+          "n": 828,
+          "mae": 5.149,
+          "bias": 3.308
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.046,
+          "lo": -0.087,
+          "hi": -0.009,
+          "draws": 400,
+          "games": 275,
+          "a": {
+            "n": 4293,
+            "rate": 4.338
+          },
+          "b": {
+            "n": 4293,
+            "rate": 4.384
+          }
+        }
+      },
+      "blowout20": {
+        "n": 676,
+        "games": 42,
+        "shadow": {
+          "n": 676,
+          "mae": 4.546,
+          "bias": 1.672
+        },
+        "last10": {
+          "n": 676,
+          "mae": 4.587,
+          "bias": 1.255
+        },
+        "lyrid": {
+          "n": 196,
+          "mae": 6.808,
+          "bias": 6.037
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.041,
+          "lo": -0.124,
+          "hi": 0.056,
+          "draws": 400,
+          "games": 42,
+          "a": {
+            "n": 676,
+            "rate": 4.546
+          },
+          "b": {
+            "n": 676,
+            "rate": 4.587
+          }
+        }
+      },
+      "proj32": {
+        "n": 942,
+        "games": 265,
+        "shadow": {
+          "n": 942,
+          "mae": 3.341,
+          "bias": 0.772
+        },
+        "last10": {
+          "n": 942,
+          "mae": 3.282,
+          "bias": 0.365
+        },
+        "lyrid": {
+          "n": 223,
+          "mae": 5.206,
+          "bias": 4.614
+        },
+        "shadowMinusLast10Mae": {
+          "diff": 0.059,
+          "lo": -0.023,
+          "hi": 0.145,
+          "draws": 400,
+          "games": 265,
+          "a": {
+            "n": 942,
+            "rate": 3.341
+          },
+          "b": {
+            "n": 942,
+            "rate": 3.282
+          }
+        }
+      },
+      "last10_32": {
+        "n": 951,
+        "games": 272,
+        "shadow": {
+          "n": 951,
+          "mae": 3.282,
+          "bias": 0.416
+        },
+        "last10": {
+          "n": 951,
+          "mae": 3.211,
+          "bias": 0.438
+        },
+        "lyrid": {
+          "n": 220,
+          "mae": 4.795,
+          "bias": 3.901
+        },
+        "shadowMinusLast10Mae": {
+          "diff": 0.071,
+          "lo": -0.004,
+          "hi": 0.151,
+          "draws": 400,
+          "games": 272,
+          "a": {
+            "n": 951,
+            "rate": 3.282
+          },
+          "b": {
+            "n": 951,
+            "rate": 3.211
+          }
+        }
+      },
+      "bench": {
+        "n": 1745,
+        "games": 275,
+        "shadow": {
+          "n": 1745,
+          "mae": 4.875,
+          "bias": -0.191
+        },
+        "last10": {
+          "n": 1745,
+          "mae": 4.976,
+          "bias": -0.92
+        },
+        "lyrid": {
+          "n": 258,
+          "mae": 5.071,
+          "bias": 2.566
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.101,
+          "lo": -0.161,
+          "hi": -0.043,
+          "draws": 400,
+          "games": 275,
+          "a": {
+            "n": 1745,
+            "rate": 4.875
+          },
+          "b": {
+            "n": 1745,
+            "rate": 4.976
+          }
+        }
+      },
+      "starter": {
+        "n": 2241,
+        "games": 275,
+        "shadow": {
+          "n": 2241,
+          "mae": 3.848,
+          "bias": 0.042
+        },
+        "last10": {
+          "n": 2241,
+          "mae": 3.83,
+          "bias": -0.042
+        },
+        "lyrid": {
+          "n": 493,
+          "mae": 5.042,
+          "bias": 3.704
+        },
+        "shadowMinusLast10Mae": {
+          "diff": 0.018,
+          "lo": -0.035,
+          "hi": 0.069,
+          "draws": 400,
+          "games": 275,
+          "a": {
+            "n": 2241,
+            "rate": 3.848
+          },
+          "b": {
+            "n": 2241,
+            "rate": 3.83
+          }
+        }
+      },
+      "twoPlusOut": {
+        "n": 648,
+        "games": 78,
+        "shadow": {
+          "n": 648,
+          "mae": 4.429,
+          "bias": 0.473
+        },
+        "last10": {
+          "n": 648,
+          "mae": 4.568,
+          "bias": -0.525
+        },
+        "lyrid": {
+          "n": 177,
+          "mae": 5.123,
+          "bias": 3.504
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.139,
+          "lo": -0.228,
+          "hi": -0.056,
+          "draws": 400,
+          "games": 78,
+          "a": {
+            "n": 648,
+            "rate": 4.429
+          },
+          "b": {
+            "n": 648,
+            "rate": 4.568
+          }
+        }
+      },
+      "spreadMissing": {
+        "n": 0,
+        "games": 0,
+        "shadow": {
+          "n": 0,
+          "mae": null,
+          "bias": null
+        },
+        "last10": {
+          "n": 0,
+          "mae": null,
+          "bias": null
+        },
+        "lyrid": {
+          "n": 0,
+          "mae": null,
+          "bias": null
+        },
+        "shadowMinusLast10Mae": {
+          "diff": null,
+          "lo": null,
+          "hi": null,
+          "draws": 0,
+          "games": 0
+        }
+      },
+      "spreadPresent": {
+        "n": 4293,
+        "games": 275,
+        "shadow": {
+          "n": 4293,
+          "mae": 4.338,
+          "bias": -0.041
+        },
+        "last10": {
+          "n": 4293,
+          "mae": 4.384,
+          "bias": -0.43
+        },
+        "lyrid": {
+          "n": 828,
+          "mae": 5.149,
+          "bias": 3.308
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.046,
+          "lo": -0.087,
+          "hi": -0.009,
+          "draws": 400,
+          "games": 275,
+          "a": {
+            "n": 4293,
+            "rate": 4.338
+          },
+          "b": {
+            "n": 4293,
+            "rate": 4.384
+          }
+        }
+      }
+    },
+    "oos": {
+      "overall": {
+        "n": 2280,
+        "games": 141,
+        "shadow": {
+          "n": 2280,
+          "mae": 4.379,
+          "bias": 0.097
+        },
+        "last10": {
+          "n": 2280,
+          "mae": 4.441,
+          "bias": -0.335
+        },
+        "lyrid": {
+          "n": 828,
+          "mae": 5.149,
+          "bias": 3.308
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.062,
+          "lo": -0.12,
+          "hi": -0.013,
+          "draws": 400,
+          "games": 141,
+          "a": {
+            "n": 2280,
+            "rate": 4.379
+          },
+          "b": {
+            "n": 2280,
+            "rate": 4.441
+          }
+        }
+      },
+      "blowout20": {
+        "n": 400,
+        "games": 24,
+        "shadow": {
+          "n": 400,
+          "mae": 4.706,
+          "bias": 2.087
+        },
+        "last10": {
+          "n": 400,
+          "mae": 4.731,
+          "bias": 1.625
+        },
+        "lyrid": {
+          "n": 196,
+          "mae": 6.808,
+          "bias": 6.037
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.025,
+          "lo": -0.171,
+          "hi": 0.098,
+          "draws": 400,
+          "games": 24,
+          "a": {
+            "n": 400,
+            "rate": 4.706
+          },
+          "b": {
+            "n": 400,
+            "rate": 4.731
+          }
+        }
+      },
+      "proj32": {
+        "n": 523,
+        "games": 136,
+        "shadow": {
+          "n": 523,
+          "mae": 3.357,
+          "bias": 1.075
+        },
+        "last10": {
+          "n": 523,
+          "mae": 3.322,
+          "bias": 0.725
+        },
+        "lyrid": {
+          "n": 223,
+          "mae": 5.206,
+          "bias": 4.614
+        },
+        "shadowMinusLast10Mae": {
+          "diff": 0.035,
+          "lo": -0.068,
+          "hi": 0.165,
+          "draws": 400,
+          "games": 136,
+          "a": {
+            "n": 523,
+            "rate": 3.357
+          },
+          "b": {
+            "n": 523,
+            "rate": 3.322
+          }
+        }
+      },
+      "last10_32": {
+        "n": 512,
+        "games": 140,
+        "shadow": {
+          "n": 512,
+          "mae": 3.285,
+          "bias": 0.818
+        },
+        "last10": {
+          "n": 512,
+          "mae": 3.269,
+          "bias": 0.809
+        },
+        "lyrid": {
+          "n": 220,
+          "mae": 4.795,
+          "bias": 3.901
+        },
+        "shadowMinusLast10Mae": {
+          "diff": 0.016,
+          "lo": -0.083,
+          "hi": 0.124,
+          "draws": 400,
+          "games": 140,
+          "a": {
+            "n": 512,
+            "rate": 3.285
+          },
+          "b": {
+            "n": 512,
+            "rate": 3.269
+          }
+        }
+      },
+      "bench": {
+        "n": 924,
+        "games": 141,
+        "shadow": {
+          "n": 924,
+          "mae": 4.87,
+          "bias": -0.36
+        },
+        "last10": {
+          "n": 924,
+          "mae": 4.946,
+          "bias": -1.176
+        },
+        "lyrid": {
+          "n": 258,
+          "mae": 5.071,
+          "bias": 2.566
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.076,
+          "lo": -0.16,
+          "hi": -0.004,
+          "draws": 400,
+          "games": 141,
+          "a": {
+            "n": 924,
+            "rate": 4.87
+          },
+          "b": {
+            "n": 924,
+            "rate": 4.946
+          }
+        }
+      },
+      "starter": {
+        "n": 1189,
+        "games": 141,
+        "shadow": {
+          "n": 1189,
+          "mae": 3.916,
+          "bias": 0.429
+        },
+        "last10": {
+          "n": 1189,
+          "mae": 3.938,
+          "bias": 0.303
+        },
+        "lyrid": {
+          "n": 493,
+          "mae": 5.042,
+          "bias": 3.704
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.022,
+          "lo": -0.097,
+          "hi": 0.05,
+          "draws": 400,
+          "games": 141,
+          "a": {
+            "n": 1189,
+            "rate": 3.916
+          },
+          "b": {
+            "n": 1189,
+            "rate": 3.938
+          }
+        }
+      },
+      "twoPlusOut": {
+        "n": 414,
+        "games": 47,
+        "shadow": {
+          "n": 414,
+          "mae": 4.521,
+          "bias": 0.536
+        },
+        "last10": {
+          "n": 414,
+          "mae": 4.667,
+          "bias": -0.464
+        },
+        "lyrid": {
+          "n": 177,
+          "mae": 5.123,
+          "bias": 3.504
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.146,
+          "lo": -0.256,
+          "hi": -0.027,
+          "draws": 400,
+          "games": 47,
+          "a": {
+            "n": 414,
+            "rate": 4.521
+          },
+          "b": {
+            "n": 414,
+            "rate": 4.667
+          }
+        }
+      },
+      "spreadMissing": {
+        "n": 0,
+        "games": 0,
+        "shadow": {
+          "n": 0,
+          "mae": null,
+          "bias": null
+        },
+        "last10": {
+          "n": 0,
+          "mae": null,
+          "bias": null
+        },
+        "lyrid": {
+          "n": 0,
+          "mae": null,
+          "bias": null
+        },
+        "shadowMinusLast10Mae": {
+          "diff": null,
+          "lo": null,
+          "hi": null,
+          "draws": 0,
+          "games": 0
+        }
+      },
+      "spreadPresent": {
+        "n": 2280,
+        "games": 141,
+        "shadow": {
+          "n": 2280,
+          "mae": 4.379,
+          "bias": 0.097
+        },
+        "last10": {
+          "n": 2280,
+          "mae": 4.441,
+          "bias": -0.335
+        },
+        "lyrid": {
+          "n": 828,
+          "mae": 5.149,
+          "bias": 3.308
+        },
+        "shadowMinusLast10Mae": {
+          "diff": -0.062,
+          "lo": -0.12,
+          "hi": -0.013,
+          "draws": 400,
+          "games": 141,
+          "a": {
+            "n": 2280,
+            "rate": 4.379
+          },
+          "b": {
+            "n": 2280,
+            "rate": 4.441
+          }
+        }
+      }
+    }
+  },
+  "stats": {
+    "oos": {
+      "n": 5228,
+      "games": 98,
+      "shadow": {
+        "n": 5228,
+        "mae": 4.724,
+        "bias": 0.016
+      },
+      "marketLine": {
+        "n": 5228,
+        "mae": 4.478,
+        "bias": 0.073
+      },
+      "last10Rate": {
+        "n": 5228,
+        "mae": 4.711,
+        "bias": -0.193
+      },
+      "lyrid": {
+        "n": 5228,
+        "mae": 4.978,
+        "bias": 1.353
+      },
+      "oracleMinutes": {
+        "n": 5228,
+        "mae": 3.984,
+        "bias": -0.115
+      },
+      "shadowMinusLineMae": {
+        "diff": 0.246,
+        "lo": 0.156,
+        "hi": 0.356,
+        "draws": 400,
+        "games": 98,
+        "a": {
+          "rate": 4.724,
+          "n": 5228
+        },
+        "b": {
+          "rate": 4.478,
+          "n": 5228
+        }
+      },
+      "shadowHit": {
+        "n": 5136,
+        "wins": 2588,
+        "rate": 0.5039
+      },
+      "blindUnder": {
+        "n": 5136,
+        "wins": 2726,
+        "rate": 0.5308
+      },
+      "shadowMinusBlindUnder": {
+        "diff": -0.0269,
+        "lo": -0.0622,
+        "hi": 0.0044,
+        "draws": 400,
+        "games": 98,
+        "a": {
+          "n": 5136,
+          "wins": 2588,
+          "rate": 0.5039
+        },
+        "b": {
+          "n": 5136,
+          "wins": 2726,
+          "rate": 0.5308
+        }
+      },
+      "byMarket": {
+        "assists": {
+          "n": 359,
+          "shadow": {
+            "n": 359,
+            "mae": 1.853,
+            "bias": 0.021
+          },
+          "line": {
+            "n": 359,
+            "mae": 1.719,
+            "bias": -0.156
+          }
+        },
+        "points": {
+          "n": 893,
+          "shadow": {
+            "n": 893,
+            "mae": 5.093,
+            "bias": 0.061
+          },
+          "line": {
+            "n": 893,
+            "mae": 4.883,
+            "bias": -0.059
+          }
+        },
+        "pra": {
+          "n": 892,
+          "shadow": {
+            "n": 892,
+            "mae": 6.57,
+            "bias": -0.001
+          },
+          "line": {
+            "n": 892,
+            "mae": 6.188,
+            "bias": 0.26
+          }
+        },
+        "pts_asts": {
+          "n": 811,
+          "shadow": {
+            "n": 811,
+            "mae": 5.842,
+            "bias": -0.133
+          },
+          "line": {
+            "n": 811,
+            "mae": 5.552,
+            "bias": 0.046
+          }
+        },
+        "pts_rebs": {
+          "n": 900,
+          "shadow": {
+            "n": 900,
+            "mae": 6.078,
+            "bias": -0.034
+          },
+          "line": {
+            "n": 900,
+            "mae": 5.767,
+            "bias": 0.162
+          }
+        },
+        "rebounds": {
+          "n": 661,
+          "shadow": {
+            "n": 661,
+            "mae": 2.074,
+            "bias": 0.105
+          },
+          "line": {
+            "n": 661,
+            "mae": 1.977,
+            "bias": 0
+          }
+        },
+        "rebs_asts": {
+          "n": 712,
+          "shadow": {
+            "n": 712,
+            "mae": 2.873,
+            "bias": 0.126
+          },
+          "line": {
+            "n": 712,
+            "mae": 2.685,
+            "bias": 0.106
+          }
+        }
+      }
+    }
+  },
+  "coverage": {
+    "espnGames": 494,
+    "minuteRows": 4293,
+    "oosMinuteRows": 2280,
+    "oosStatRows": 5228,
+    "medianAbsSpread": 5.5
+  },
+  "missing": {
+    "timestampedPregameSpreads": 0,
+    "historicalSpreadsArePickcenter": true,
+    "confirmedLineupsHistorical": false,
+    "injurySnapshotsBefore": "2026-12-30",
+    "propsLoaded": 5653,
+    "note": "Pregame spreads at prediction time were not stored on nba_prop_log. Historical ESPN pickcenter lines are used as a stand-in and may be closing numbers. Confirmed lineups and injury snapshots are missing for most of the window, so the backtest uses prior-game starter rates and a missed-last-two-games absence proxy."
+  }
+}
