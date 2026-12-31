@@ -72,6 +72,9 @@ export const CONTEXT_COLUMNS = [
 export const RESCORE_COLUMNS = [
   'opening_verdict', 'opening_projection', 'rescored_at', 'rescore_reason', 'superseded',
 ];
+export const PHASE1_COLUMNS = [
+  'injury_snapshot_id', 'injury_snapshot_at', 'variant_reads', 'shadow_tags', 'live_variant',
+];
 export const LINE_MOVE_POINTS = 1;
 const HISTORY_TABLE = 'nba_prop_log_history';
 export const RESCORE_CONCURRENCY = 8;
@@ -273,6 +276,12 @@ export function analysisContextOf(p) {
       pregame: (() => { try { return rolePregameOf(p); } catch (_) { return null; } })(),
       postgame: null,
     },
+    injurySnapshot: (p.injurySnapshotId || p.injurySnapshotAt)
+      ? { id: p.injurySnapshotId || null, capturedAt: p.injurySnapshotAt || null }
+      : (p.injurySnapshot || null),
+    liveVariant: p.liveVariant || 'a',
+    variants: p.variants || null,
+    shadowTags: Array.isArray(p.shadowTags) ? p.shadowTags : null,
   };
   return ctx;
 }
@@ -303,7 +312,7 @@ export function rolePregameOf(p) {
   }
 }
 
-export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withContext = true } = {}) {
+export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withContext = true, withPhase1 = true } = {}) {
   const signals = deriveSignals(p);
   const row = {
     pick_id: p.pickId, date: p.date, game_id: p.gameId || null,
@@ -339,6 +348,13 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     row.verdict_reason = asText(p.verdictReason);
     row.why_reasons = whyOf(p);
     row.analysis_context = analysisContextOf(p);
+  }
+  if (withPhase1) {
+    row.injury_snapshot_id = p.injurySnapshotId || (p.injurySnapshot && p.injurySnapshot.id) || null;
+    row.injury_snapshot_at = p.injurySnapshotAt || (p.injurySnapshot && p.injurySnapshot.capturedAt) || null;
+    row.variant_reads = p.variants || null;
+    row.shadow_tags = Array.isArray(p.shadowTags) ? p.shadowTags : null;
+    row.live_variant = p.liveVariant || 'a';
   }
   return row;
 }
@@ -391,6 +407,11 @@ export function slateLogPicks(rows, date) {
     matchup: c.matchup || null,
     recentForm: c.recentForm || null,
     rolePregame: c.rolePregame || null,
+    injurySnapshotId: c.injurySnapshotId || (c.injurySnapshot && c.injurySnapshot.id) || null,
+    injurySnapshotAt: c.injurySnapshotAt || (c.injurySnapshot && c.injurySnapshot.capturedAt) || null,
+    liveVariant: c.liveVariant || 'a',
+    variants: c.variants || null,
+    shadowTags: c.shadowTags || null,
     confirmedStarter: c.confirmedStarter != null ? c.confirmedStarter : null,
     confirmedSource: c.confirmedSource || null,
     gs: c.gs ?? null,
@@ -444,6 +465,16 @@ export function isMissingRescoreColumn(status, body) {
 
 export function isMissingHistoryTable(status, body) {
   return (status === 404 || status === 400) && /PGRST205|42P01|nba_prop_log_history|does not exist|schema cache/i.test(String(body || ''));
+}
+
+export function isMissingPhase1Column(status, body) {
+  const s = String(body || '');
+  let code = null;
+  try { code = JSON.parse(s).code || null; } catch (_) { /* plain text */ }
+  const missing = code === '42703' || code === 'PGRST204'
+    || /42703|PGRST204|does not exist|schema cache/i.test(s);
+  if (!((status === 400 || status === 404) && missing)) return false;
+  return PHASE1_COLUMNS.some((col) => new RegExp(col, 'i').test(s));
 }
 
 export function teammatesOutKey(list) {
@@ -693,6 +724,9 @@ function livePatchFromPick(p, existing, now, reasons, state) {
   if (state.withContext) {
     for (const col of CONTEXT_COLUMNS) if (col in row) patch[col] = row[col];
   }
+  if (state.withPhase1) {
+    for (const col of PHASE1_COLUMNS) if (col in row) patch[col] = row[col];
+  }
   if (state.withClv && p.line != null) {
     patch.latest_line = Number(p.line);
     patch.line_updated_at = now;
@@ -716,12 +750,17 @@ async function patchPickLive(pickId, patch, state) {
     return { ok: pr.ok, status: pr.status, body: pr.ok ? '' : await pr.text().catch(() => '') };
   };
   let body = { ...patch };
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     const r = await attempt(body);
     if (r.ok) return r;
     if (state.withRescore && isMissingRescoreColumn(r.status, r.body)) {
       state.withRescore = false;
       for (const col of RESCORE_COLUMNS) delete body[col];
+      continue;
+    }
+    if (state.withPhase1 && isMissingPhase1Column(r.status, r.body)) {
+      state.withPhase1 = false;
+      for (const col of PHASE1_COLUMNS) delete body[col];
       continue;
     }
     if (state.withContext && isMissingContextColumn(r.status, r.body)) {
@@ -749,7 +788,7 @@ async function patchPickLive(pickId, patch, state) {
 // Re-analyses rewrite the live verdict / projection / injury context on ungraded rows
 // so the log matches the board, while `line` and `side` stay the opening values the
 // nightly grader settles. Material changes are also written to nba_prop_log_history.
-export async function refreshLoggedPicks(picks, { withClv = true, withContext = true, withVerdict = true, withVerdictSide = true, withRescore = true } = {}) {
+export async function refreshLoggedPicks(picks, { withClv = true, withContext = true, withVerdict = true, withVerdictSide = true, withRescore = true, withPhase1 = true } = {}) {
   const ids = (picks || []).map((p) => p.pickId).filter(Boolean);
   if (!ids.length) return { ok: true, updated: 0, rescored: 0, material: [] };
   const got = await readExistingPicks(ids);
@@ -757,7 +796,7 @@ export async function refreshLoggedPicks(picks, { withClv = true, withContext = 
   const byId = {};
   for (const e of got.rows) byId[e.pick_id] = e;
   const now = new Date().toISOString();
-  const state = { withClv, withContext, withVerdict, withVerdictSide, withRescore };
+  const state = { withClv, withContext, withVerdict, withVerdictSide, withRescore, withPhase1 };
   const pending = [];
   const history = [];
   const material = [];
@@ -829,7 +868,7 @@ async function updateLatestLines(picks) {
 export async function logPicks(picks) {
   if (!logConfigured() || !picks || !picks.length) return 0;
   const nowIso = new Date().toISOString();
-  const state = { withContext: true, withClv: true, withVerdict: true, withVerdictSide: true, withRescore: true };
+  const state = { withContext: true, withClv: true, withVerdict: true, withVerdictSide: true, withRescore: true, withPhase1: true };
   const build = () => {
     let rows = picks.map((p) => toLogRow(p, state));
     if (state.withClv) {
@@ -858,6 +897,10 @@ export async function logPicks(picks) {
       state.withClv = false;
     } else if (state.withRescore && isMissingRescoreColumn(r.status, r.body)) {
       state.withRescore = false;
+    } else if (state.withPhase1 && isMissingPhase1Column(r.status, r.body)) {
+      console.warn('[nba prop-log] phase-1 snapshot/variant columns missing on nba_prop_log; writing without them. '
+        + 'Apply supabase/migrations/20261231_nba_phase1_variants.sql to save injury snapshot ids and side-by-side variant reads.');
+      state.withPhase1 = false;
     } else if (state.withVerdict && state.withVerdictSide && rows.some((x) => 'verdict_side' in x) && isMissingVerdictSideColumn(r.status, r.body)) {
       console.warn('[nba prop-log] verdict_side column missing on nba_prop_log; writing verdict without verdict_side. '
         + 'Apply supabase/migrations/20261222_nba_prop_log_verdict_side.sql to save the side each verdict applies to.');

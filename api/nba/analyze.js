@@ -31,6 +31,15 @@ import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { applyAccuracyGuards, dedupeBestPerPlayer } from '../_lib/nba/accuracyGuards.js';
 import { buildNbaFunnelTeam, detectNbaUsageFunnel, attachNbaUsageFunnel, ratesFromGameLog } from '../_lib/nba/usageFunnel.js';
 import { pregameRoleSnapshot, fetchConfirmedStarters } from '../_lib/nba/roleLog.js';
+import {
+  buildInjurySnapshot,
+  teammatesOutFromSnapshot,
+  teammatesOutCountFromSnapshot,
+  persistInjurySnapshot,
+  snapshotStamp,
+} from '../_lib/nba/injurySnapshot.js';
+import { buildVariantReads, LIVE_VARIANT } from '../_lib/nba/variantReads.js';
+import { MARKET_CALIBRATION_VERSION } from '../_lib/nba/nbaMarketCalibration.config.js';
 
 // America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
 export function todayISO(now = new Date()) { return chicagoDateISO(now); }
@@ -48,7 +57,8 @@ function gamesByTeam(schedule) {
 }
 
 // count a player's OUT rotation teammates from the injury index (usage funnel)
-function teammatesOutFor(teamAbbr, rosterIndex, injuryIdx) {
+function teammatesOutFor(teamAbbr, rosterIndex, injuryIdx, snapshot = null) {
+  if (snapshot) return teammatesOutCountFromSnapshot(snapshot, teamAbbr);
   if (!rosterIndex?.byId) return 0;
   let n = 0;
   for (const id of Object.keys(rosterIndex.byId)) {
@@ -61,7 +71,8 @@ function teammatesOutFor(teamAbbr, rosterIndex, injuryIdx) {
 }
 
 // Names of a team's OUT teammates (display only, for the player card).
-function teammatesOutNames(teamAbbr, rosterIndex, injuryIdx, selfId) {
+function teammatesOutNames(teamAbbr, rosterIndex, injuryIdx, selfId, snapshot = null) {
+  if (snapshot) return teammatesOutFromSnapshot(snapshot, teamAbbr, selfId);
   if (!rosterIndex?.byId) return [];
   const out = [];
   for (const id of Object.keys(rosterIndex.byId)) {
@@ -273,9 +284,12 @@ export async function analyzeSlate(io) {
     date = todayISO(), season, props, schedule, rosterIndex, injuryIdx,
     bbrefAdv, bbrefTeams, fetchGameLog, shotZoneIndex = null,
     gradedHistory = null, seasonStart = null, isPlayoffs = false,
-    confirmedStarters = null,
+    confirmedStarters = null, injurySnapshot = null,
   } = io;
 
+  const snapshot = injurySnapshot || buildInjurySnapshot({
+    date, injuryIdx, rosterIndex, schedule,
+  });
   const byTeam = gamesByTeam(schedule);
   const calibration = buildCalibration(gradedHistory, CONFIGS.NBA); // LIVE-rate guardrail (v4 §3)
   const ppIndex = {};
@@ -319,7 +333,7 @@ export async function analyzeSlate(io) {
       gameLog, gameDate: game.date, spread: game.spread,
       age: adv?.age ?? null,
       gsRatio: adv && adv.g ? (adv.gs || 0) / adv.g : null,
-      teammatesOut: teammatesOutFor(teamEspn, rosterIndex, injuryIdx),
+      teammatesOut: teammatesOutFor(teamEspn, rosterIndex, injuryIdx, snapshot),
       roleUncertain: m.flags?.roleUncertain,
       designation: (roster?.id && injuryIdx?.[roster.id]?.status) || null,
       usgPct: adv?.usgPct ?? null,
@@ -363,7 +377,7 @@ export async function analyzeSlate(io) {
     try {
       m.cardInfo = buildPlayerCardInfo(m, gameLog, game, mm.ok ? mm : null, {
         injury: (roster?.id && injuryIdx?.[roster.id]) || null,
-        teammatesOut: teammatesOutNames(teamEspn, rosterIndex, injuryIdx, roster?.id),
+        teammatesOut: teammatesOutNames(teamEspn, rosterIndex, injuryIdx, roster?.id, snapshot),
         drivers: m.drivers || null,
         scheduleTotal: game.total ?? null,
       });
@@ -428,7 +442,7 @@ export async function analyzeSlate(io) {
   // has them even though toCandidates doesn't know about them)
   const metaById = {};
   for (const m of merged) if (m.id) {
-    const tm = teammatesOutNames(m.currentTeam, rosterIndex, injuryIdx, m.id);
+    const tm = teammatesOutNames(m.currentTeam, rosterIndex, injuryIdx, m.id, snapshot);
     metaById[String(m.id)] = {
       teammatesOut: tm, pos: m.pos || null, archetype: m.archetype, shotZone: m.shotZone || null,
       recentForm: m.recentForm || null, oppAdj: m.oppAdj || null, matchup: m.matchup || null,
@@ -546,8 +560,42 @@ export async function analyzeSlate(io) {
   }
 
   const guard = (arr) => (arr || []).map((c) => applyAccuracyGuards(c, { teammatesOut: c.teammatesOut || [], pos: c.pos }));
-  const candOut = attachNbaUsageFunnel(withVerdicts(guard(attach(candidates))), funnelById);
-  const slateOut = attachNbaUsageFunnel(withVerdicts(guard(attach(slatePlayers))), funnelById);
+  const candOutLive = attachNbaUsageFunnel(withVerdicts(guard(attach(candidates))), funnelById);
+  const slateOutLive = attachNbaUsageFunnel(withVerdicts(guard(attach(slatePlayers))), funnelById);
+  // Live board stays on variant (a). Variants (b)(c)(d) are scored from the
+  // same merged slate and logged beside the live read.
+  let candOut = candOutLive;
+  let slateOut = slateOutLive;
+  try {
+    slateOut = buildVariantReads({
+      baselineRows: slateOutLive,
+      merged,
+      ppIndex,
+      snapshot,
+      funnelById,
+      metaById,
+      calibration,
+      date,
+    }).map((r) => ({
+      ...r,
+      injurySnapshotId: snapshot.id,
+      injurySnapshotAt: snapshot.capturedAt,
+    }));
+    const variantByKey = {};
+    for (const r of slateOut) variantByKey[`${r.playerId}|${r.market}|${r.side}|${r.line}`] = r;
+    candOut = candOutLive.map((c) => {
+      const hit = variantByKey[`${c.playerId}|${c.market}|${c.side}|${c.line}`];
+      return hit ? { ...c, variants: hit.variants, liveVariant: LIVE_VARIANT, shadowTags: hit.shadowTags, injurySnapshotId: snapshot.id, injurySnapshotAt: snapshot.capturedAt } : c;
+    });
+  } catch (e) {
+    console.warn('[nba variants] scoring failed; live board unchanged:', (e && e.message) || e);
+    slateOut = slateOutLive.map((r) => ({
+      ...r,
+      liveVariant: LIVE_VARIANT,
+      injurySnapshotId: snapshot.id,
+      injurySnapshotAt: snapshot.capturedAt,
+    }));
+  }
   const verdictBoard = buildVerdictBoard(slateOut);
   // One best market per player on the ranked board lists (playerCards keep every market).
   for (const k of ['take', 'lean']) verdictBoard[k] = dedupeBestPerPlayer(verdictBoard[k]);
@@ -575,6 +623,9 @@ export async function analyzeSlate(io) {
     baseRateSummary: calibration.baseRateSummary || null,
     baseRates: calibration.baseRates || null,
     lifts: calibration.lifts || null,
+    injurySnapshot: snapshotStamp(snapshot),
+    liveVariant: LIVE_VARIANT,
+    marketCalibrationVersion: MARKET_CALIBRATION_VERSION,
   };
 }
 
@@ -631,11 +682,24 @@ export default async function handler(req, res) {
     try { confirmedStarters = await fetchConfirmedStarters(schedule); }
     catch (e) { console.warn('[nba role-log] confirmed lineup fetch failed:', (e && e.message) || e); }
 
+    const injurySnapshot = buildInjurySnapshot({
+      date, injuryIdx, rosterIndex, schedule,
+    });
+    try {
+      const saved = await persistInjurySnapshot(injurySnapshot);
+      if (!saved.ok && saved.skipped !== 'not_configured') {
+        console.warn('[nba injury-snapshot] persist skipped:', saved.body || saved.error || saved.status);
+      }
+    } catch (e) {
+      console.warn('[nba injury-snapshot] persist skipped:', (e && e.message) || e);
+    }
+
     const out = await analyzeSlate({
       date, season, props, schedule, rosterIndex, injuryIdx,
       bbrefAdv: advPack.byKey, bbrefTeams,
       fetchGameLog: espn.fetchPlayerGameLog,
       shotZoneIndex, gradedHistory, seasonStart, confirmedStarters,
+      injurySnapshot,
     });
 
     // first-capture: log the full analyzed slate (TAKE / LEAN / AVOID) so the nightly
