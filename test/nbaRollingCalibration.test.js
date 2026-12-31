@@ -12,6 +12,8 @@ import {
   applyLiveMarketCalibration,
   rawProjectionOf,
   median,
+  lockedGradeOf,
+  eligibleCalibrationRow,
 } from '../api/_lib/nba/marketCalibration.js';
 import { MARKET_CALIBRATION, NBA_LIVE_MARKET_CALIBRATION } from '../api/_lib/nba/nbaMarketCalibration.config.js';
 import { stampShadowMarketCalibration } from '../api/_lib/nba/marketCalibration.js';
@@ -325,6 +327,27 @@ await test('analyze, rescan, and report scripts stay wired; reports never select
 
 await test('median helper averages the two central values on even samples', () => {
   assert.equal(median([0.8, 0.9, 1.0, 1.1]), 0.95);
+});
+
+await test('locked grading and k_m eligibility use the logged side, not verdict_side', () => {
+  const avoidOver = {
+    side: 'over',
+    line: 20.5,
+    locked_line: 20.5,
+    verdict: 'AVOID',
+    verdict_side: 'under',
+    locked_verdict_side: 'under',
+    actual: 24,
+    projection: 22,
+    market: 'points',
+    date: '2026-12-30',
+    player_id: 'fade',
+    game_id: 'g-fade',
+  };
+  assert.equal(P.lockedGradeSide(avoidOver), 'over');
+  assert.equal(P.gradeLoggedPick(avoidOver, 24).locked_result, 'win');
+  assert.equal(lockedGradeOf(avoidOver), 'win');
+  assert.equal(eligibleCalibrationRow(avoidOver, { beforeDate: '2026-12-31' }), true);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

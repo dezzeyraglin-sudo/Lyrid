@@ -1156,7 +1156,8 @@ export async function readGradedHistory({ sinceDays = 150, limit = 8000 } = {}) 
 // Full graded slate for rolling median calibration and suspicious-edge
 // thresholds. Unlike readGradedHistory, this keeps LEAN / AVOID rows and
 // the projection / analysis_context needed to recover the raw forecast.
-// Uses locked pre-tip grade, line, and projection (PR #43 / #44).
+// Uses the logged-side locked grade, locked line, and locked projection
+// (PR #43 / #44 / #45). verdict_side is not the graded side.
 export async function readProjectionCalibrationHistory({ beforeDate = null, limit = 12000 } = {}) {
   if (!logConfigured()) return [];
   const cols = [
@@ -1177,7 +1178,7 @@ export async function readProjectionCalibrationHistory({ beforeDate = null, limi
     const rows = [];
     const page = 1000;
     for (let offset = 0; offset < limit; offset += page) {
-      const url = `${BASE}/rest/v1/${TABLE}?select=${select}&result=in.(win,loss,push)${dateFilter}&order=pick_id.asc&limit=${Math.min(page, limit - offset)}&offset=${offset}`;
+      const url = `${BASE}/rest/v1/${TABLE}?select=${select}&actual=not.is.null${dateFilter}&order=pick_id.asc&limit=${Math.min(page, limit - offset)}&offset=${offset}`;
       const res = await fetch(url, { headers: h() });
       if (!res.ok) return { ok: false, status: res.status, body: await res.text().catch(() => ''), rows: [] };
       const batch = await res.json().catch(() => []);
@@ -1192,15 +1193,24 @@ export async function readProjectionCalibrationHistory({ beforeDate = null, limi
   if (!got.ok) got = await readCols(legacy);
   if (!got.ok) return [];
   const overlaid = await overlayPretipReads(got.rows);
-  return overlaid.filter((r) => r && r.superseded !== true).map((r) => ({
-    ...r,
-    result: publicGrade(r),
-    locked_result: r.locked_result || publicGrade(r),
-    line: pretipGradeLine(r),
-    locked_line: r.locked_line != null ? Number(r.locked_line) : pretipGradeLine(r),
-    projection: r.locked_projection != null ? Number(r.locked_projection) : (r.projection != null ? Number(r.projection) : null),
-    actual: r.actual != null ? Number(r.actual) : null,
-  }));
+  return overlaid.filter((r) => r && r.superseded !== true).map((r) => {
+    const locked_line = r.locked_line != null ? Number(r.locked_line) : pretipGradeLine(r);
+    const actual = r.actual != null ? Number(r.actual) : null;
+    // Recompute on the logged side so a stored verdict_side grade cannot leak
+    // into k_m fitting before or after PR #45's backfill.
+    const loggedLocked = (r.side && actual != null && locked_line != null)
+      ? gradeSide(normalizeSide(r.side), actual, locked_line)
+      : (r.locked_result || publicGrade(r));
+    return {
+      ...r,
+      result: loggedLocked,
+      locked_result: loggedLocked,
+      line: locked_line,
+      locked_line,
+      projection: r.locked_projection != null ? Number(r.locked_projection) : (r.projection != null ? Number(r.projection) : null),
+      actual,
+    };
+  }).filter((r) => r.locked_result === 'win' || r.locked_result === 'loss' || r.locked_result === 'push');
 }
 
 // Columns the nightly grader needs. `player` is the name fallback when player_id
@@ -1387,6 +1397,7 @@ export function openingGradeSide(row) {
   return normalizeSide(row && row.side);
 }
 
+// Locked grade uses the logged `side` and the locked/pre-tip line only.
 export function lockedGradeSide(row) {
   return openingGradeSide(row);
 }
