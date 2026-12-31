@@ -150,20 +150,28 @@ export async function readNukeHistory({ beforeDate = null, limit = 4000 } = {}) 
   const BASE = process.env.SUPABASE_URL || null;
   const KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || null;
   if (!BASE || !KEY) return [];
-  let url = `${BASE}/rest/v1/nba_prop_log?select=date,player,player_id,market,side,verdict,verdict_side,result&result=in.(win,loss)&order=date.asc&limit=${limit}`;
+  let url = `${BASE}/rest/v1/nba_prop_log?select=date,player,player_id,market,side,verdict,verdict_side,result,locked_result,locked_verdict,locked_verdict_side&result=in.(win,loss)&order=date.asc&limit=${limit}`;
   if (beforeDate) url += `&date=lt.${encodeURIComponent(beforeDate)}`;
   try {
-    const res = await fetch(url, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } });
-    if (!res.ok) return [];
+    let res = await fetch(url, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } });
+    if (!res.ok) {
+      url = `${BASE}/rest/v1/nba_prop_log?select=date,player,player_id,market,side,verdict,verdict_side,result&result=in.(win,loss)&order=date.asc&limit=${limit}`;
+      if (beforeDate) url += `&date=lt.${encodeURIComponent(beforeDate)}`;
+      res = await fetch(url, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } });
+      if (!res.ok) return [];
+    }
     const rows = await res.json().catch(() => []);
-    return (rows || []).filter((r) => r.verdict == null || String(r.verdict).toUpperCase() === 'TAKE').map((r) => ({
+    return (rows || []).filter((r) => {
+      const v = r.locked_verdict || r.verdict;
+      return v == null || String(v).toUpperCase() === 'TAKE';
+    }).map((r) => ({
       date: r.date,
       player: r.player,
       player_id: r.player_id,
       market: r.market,
-      side: r.verdict_side || r.side,
-      verdict: r.verdict,
-      result: r.result,
+      side: r.locked_verdict_side || r.verdict_side || r.side,
+      verdict: r.locked_verdict || r.verdict,
+      result: r.locked_result || r.result,
     }));
   } catch (_) {
     return [];

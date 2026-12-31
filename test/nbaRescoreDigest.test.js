@@ -225,10 +225,10 @@ test('nba-rescan cron requires CRON_SECRET and stays inside the post-noon window
   freeze._test.fetchSchedule = null;
 });
 
-test('nba-grade still settles opening line/side and free-sample lock stays noon-only', () => {
+test('nba-grade writes opening and locked grades and free-sample lock stays noon-only', () => {
   const grade = fs.readFileSync(path.join(__dirname, '../api/cron/nba-grade.js'), 'utf8');
-  assert.match(grade, /pretipGradeLine/);
-  assert.match(grade, /gradeSide\(p\.side, actual, gradeLine/);
+  assert.match(grade, /gradeLoggedPick/);
+  assert.match(grade, /voidLoggedPick/);
   const digest = fs.readFileSync(path.join(__dirname, '../api/cron/post-digest.js'), 'utf8');
   assert.match(digest, /lockFreeSamples/);
   const rescanSrc = fs.readFileSync(path.join(__dirname, '../api/cron/nba-rescan.js'), 'utf8');

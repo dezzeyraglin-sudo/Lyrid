@@ -178,18 +178,25 @@ await test('readRowsForDate selects verdict', async () => {
 });
 await test('readRowsForDate falls back to verdict-only columns when verdict_side is missing', async () => {
   const missingSide = { code: 'PGRST204', message: "Could not find the 'verdict_side' column of 'nba_prop_log' in the schema cache" };
-  const m = mockFetch([{ status: 400, body: missingSide }, { status: 200, body: [{ pick_id: 'a', verdict: 'TAKE', result: 'win' }] }]);
+  const m = mockFetch([
+    { status: 400, body: missingSide },
+    { status: 400, body: missingSide },
+    { status: 400, body: missingSide },
+    { status: 200, body: [{ pick_id: 'a', verdict: 'TAKE', result: 'win' }] },
+  ]);
   try {
     const r = await P.readRowsForDate('2026-12-19');
     assert.ok(r.ok && r.verdictAvailable);
-    assert.strictEqual(m.calls.length, 2);
+    assert.strictEqual(m.calls.length, 4);
     assert.match(m.calls[0].url, /verdict_side/);
-    assert.doesNotMatch(m.calls[1].url, /verdict_side/);
+    assert.doesNotMatch(m.calls[3].url, /verdict_side/);
     assert.strictEqual(r.rows[0].verdict, 'TAKE');
   } finally { m.restore(); }
 });
 await test('readRowsForDate falls back to legacy columns when verdict is missing', async () => {
   const m = mockFetch([
+    { status: 400, body: MISSING.body },
+    { status: 400, body: MISSING.body },
     { status: 400, body: MISSING.body },
     { status: 400, body: MISSING.body },
     { status: 200, body: [{ pick_id: 'a', result: 'win' }] },
@@ -198,8 +205,8 @@ await test('readRowsForDate falls back to legacy columns when verdict is missing
     const r = await P.readRowsForDate('2026-12-19');
     assert.ok(r.ok);
     assert.strictEqual(r.verdictAvailable, false);
-    assert.strictEqual(m.calls.length, 3);
-    assert.doesNotMatch(m.calls[2].url, /verdict/);
+    assert.strictEqual(m.calls.length, 5);
+    assert.doesNotMatch(m.calls[4].url, /verdict/);
     assert.strictEqual(r.rows[0].verdict, null);
   } finally { m.restore(); }
 });

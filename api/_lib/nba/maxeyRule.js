@@ -331,9 +331,13 @@ export async function readRecentAbsences(date, { lookbackDays = 4 } = {}) {
   const end = new Date(`${date}T00:00:00Z`);
   const start = new Date(end.getTime() - lookbackDays * 86400000).toISOString().slice(0, 10);
   try {
-    const url = `${BASE}/rest/v1/nba_prop_log?select=date,player,player_id,injury_status,result&date=gte.${start}&date=lt.${encodeURIComponent(date)}&limit=4000`;
-    const res = await fetch(url, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } });
-    if (!res.ok) return empty;
+    let url = `${BASE}/rest/v1/nba_prop_log?select=date,player,player_id,injury_status,result,locked_result&date=gte.${start}&date=lt.${encodeURIComponent(date)}&limit=4000`;
+    let res = await fetch(url, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } });
+    if (!res.ok) {
+      url = `${BASE}/rest/v1/nba_prop_log?select=date,player,player_id,injury_status,result&date=gte.${start}&date=lt.${encodeURIComponent(date)}&limit=4000`;
+      res = await fetch(url, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } });
+      if (!res.ok) return empty;
+    }
     const rows = await res.json().catch(() => []);
     // Keep only the two most recent prior dates that actually have rows.
     const dates = [...new Set((rows || []).map((r) => r.date).filter(Boolean))].sort();
@@ -343,7 +347,7 @@ export async function readRecentAbsences(date, { lookbackDays = 4 } = {}) {
     for (const r of rows || []) {
       if (!keep.has(r.date)) continue;
       const st = String(r.injury_status || '').toLowerCase();
-      const dnp = String(r.result || '').toLowerCase() === 'dnp';
+      const dnp = String(r.locked_result || r.result || '').toLowerCase() === 'dnp';
       if (!(dnp || /\bout\b/.test(st) || /doubt/.test(st))) continue;
       if (r.player_id != null) ids.add(String(r.player_id));
       if (r.player) names.add(String(r.player).toLowerCase());

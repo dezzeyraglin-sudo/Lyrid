@@ -409,7 +409,7 @@ test('a 1,200-row slate writes one PATCH per row and stays within the concurrenc
       assert.equal(p.actual, 22);
       assert.ok(p.graded_at);
       assert.equal(p.analysis_context.role.postgame.minutes, 34);
-      assert.equal(Object.keys(p).filter((k) => k !== 'pick_id').sort().join(','), 'actual,analysis_context,graded_at,result');
+      assert.equal(Object.keys(p).filter((k) => k !== 'pick_id').sort().join(','), 'actual,analysis_context,graded_at,locked_result,opening_result,result');
     }
     assert.equal(maxInflight, GRADE_CONCURRENCY);
     assert.equal(inflight, 0);
@@ -499,8 +499,10 @@ test('gradeSettled writes result and postgame role in one PATCH', async () => {
     assert.equal(ok, true);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].method, 'PATCH');
-    assert.deepEqual(Object.keys(calls[0].body).sort(), ['actual', 'analysis_context', 'graded_at', 'result']);
+    assert.deepEqual(Object.keys(calls[0].body).sort(), ['actual', 'analysis_context', 'graded_at', 'locked_result', 'opening_result', 'result']);
     assert.equal(calls[0].body.result, 'win');
+    assert.equal(calls[0].body.opening_result, 'win');
+    assert.equal(calls[0].body.locked_result, 'win');
     assert.equal(calls[0].body.actual, 22);
     assert.equal(calls[0].body.analysis_context.injury.status, 'Available');
     assert.equal(calls[0].body.analysis_context.role.pregame.confirmed.starter, true);
@@ -530,8 +532,9 @@ test('gradeSettled falls back to the result columns when analysis_context is mis
     assert.equal(ok, true);
     assert.equal(calls.length, 2);
     assert.ok(calls[0].analysis_context);
-    assert.deepEqual(Object.keys(calls[1]).sort(), ['actual', 'graded_at', 'result']);
+    assert.deepEqual(Object.keys(calls[1]).sort(), ['actual', 'graded_at', 'locked_result', 'opening_result', 'result']);
     assert.equal(calls[1].result, 'loss');
+    assert.equal(calls[1].locked_result, 'loss');
     assert.equal(calls[1].actual, 30);
     assert.equal(calls[0].graded_at, calls[1].graded_at);
     assert.ok(!warns.some((w) => /role postgame write failed/.test(w)));

@@ -138,11 +138,13 @@ export function gradeSignal(sig, rows) {
     matched: !!log,
   };
   if (!log) return out;                       // never logged -> pending / ungraded
-  const res = String(log.result || '').toLowerCase();
+  const res = String(log.locked_result || log.result || '').toLowerCase();
   if (res === 'void') { out.result = 'void'; return out; }
   if (log.actual == null || log.actual === '') {
-    out.result = ['win', 'loss', 'push'].includes(res) && Number(log.line) === Number(out.line) &&
-      String(log.side).toLowerCase() === sig.side ? res : null;
+    const lockedLine = log.locked_line != null ? log.locked_line : log.line;
+    const lockedSide = String(log.locked_verdict_side || log.verdict_side || log.side || '').toLowerCase();
+    out.result = ['win', 'loss', 'push'].includes(res) && Number(lockedLine) === Number(out.line) &&
+      lockedSide === sig.side ? res : null;
     return out;
   }
   out.result = gradeSide(sig.side, Number(log.actual), Number(out.line));

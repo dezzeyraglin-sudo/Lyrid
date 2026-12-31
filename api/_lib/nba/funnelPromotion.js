@@ -237,7 +237,7 @@ export async function readPromotionHistory({ limit = 400 } = {}) {
   const BASE = process.env.SUPABASE_URL || null;
   const KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || null;
   if (!BASE || !KEY) return [];
-  const cols = 'date,player_id,market,result,shadow_tags,analysis_context,promotion_reason';
+  const cols = 'date,player_id,market,result,locked_result,shadow_tags,analysis_context,promotion_reason';
   const url = `${BASE}/rest/v1/nba_prop_log?select=${cols}&result=in.(win,loss)&order=date.desc&limit=${limit}`;
   try {
     let res = await fetch(url, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` } });
@@ -249,7 +249,7 @@ export async function readPromotionHistory({ limit = 400 } = {}) {
     const rows = await res.json().catch(() => []);
     return (rows || []).map((r) => ({
       date: r.date,
-      result: r.result,
+      result: r.locked_result || r.result,
       promotionReason: r.promotion_reason
         || (r.analysis_context && r.analysis_context.promotionReason)
         || null,

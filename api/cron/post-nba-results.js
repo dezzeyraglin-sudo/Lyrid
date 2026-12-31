@@ -33,7 +33,7 @@
 // -----------------------------------------------------------------------------
 
 import { createClient } from '@supabase/supabase-js';
-import { readRowsForDate, readSettledThrough, logConfigured, tallyByVerdict, isBetLogRow } from '../_lib/nba/propLog.js';
+import { readRowsForDate, readSettledThrough, logConfigured, tallyByVerdict, tallyByOpeningVerdict, isBetLogRow, openingGrade } from '../_lib/nba/propLog.js';
 import {
   chicagoNow, inPostWindow, resultDate, tally, buildTopSignalsEmbed, tallySignals, bannedCopyHits, payloadText, POST_HOUR,
 } from '../_lib/discord/nbaResults.js';
@@ -108,7 +108,10 @@ export default async function handler(req, res) {
   // Full-board TAKE / legacy audit stats. Calibration and betting records keep
   // using isBetLogRow; the Discord wrap-up is gated on published top signals.
   const dayBetRows = (dayRead.rows || []).filter(isBetLogRow);
+  // Public full-board audit uses the locked pre-tip grade. Opening grades are
+  // reported separately so a line move cannot collapse a push into a win.
   const day = tally(dayBetRows);
+  const dayOpening = tally(dayBetRows.map((r) => ({ ...r, locked_result: null, result: openingGrade(r) })));
 
   // Discord post: ONLY yesterday's top signals (the noon "Today's Top Signals"
   // digest), including LEAN plays the digest actually published. Exact posted
@@ -149,10 +152,16 @@ export default async function handler(req, res) {
     // Full-board audit stats (unchanged; the NBA audit uses these).
     record: day.record, win_pct: day.winPct, wins: day.wins, losses: day.losses, pushes: day.pushes,
     voids: day.voids, pending: day.pending,
+    grade_basis: 'locked_pretip',
+    opening_record: dayOpening.record,
+    opening_wins: dayOpening.wins, opening_losses: dayOpening.losses, opening_pushes: dayOpening.pushes,
     rolling_record: rolling ? rolling.record : null,
     // Audit only (JSON response / logs): the day's record split by stored
-    // TAKE / LEAN / AVOID verdict. The Discord wrap-up copy is unchanged.
+    // TAKE / LEAN / AVOID verdict. Public split uses the locked pre-tip verdict
+    // and locked_result. Opening split keeps the first-capture grade.
     by_verdict: Object.fromEntries(Object.entries(tallyByVerdict(dayRead.rows))
+      .map(([v, t]) => [v, { record: t.record, total: t.total, voids: t.voids, pending: t.pending }])),
+    opening_by_verdict: Object.fromEntries(Object.entries(tallyByOpeningVerdict(dayRead.rows))
       .map(([v, t]) => [v, { record: t.record, total: t.total, voids: t.voids, pending: t.pending }])),
     picks_shown: payload._shown,
     // What the Discord post covers.
