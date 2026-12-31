@@ -11,12 +11,16 @@
 //      from published plays while NFL_PUBLISHED_SIGNALS is false.
 //   If neither has qualifying plays, nothing is posted (no junk posts).
 //
-// Timing: scheduled in vercel.json at 17:00 and 18:00 UTC. It posts when the
-// America/Chicago hour is 12. If a run lands late (Chicago hour 13-15) and
-// today's digest has not gone out yet, it posts then as a catch-up, so one
-// delayed or skipped run does not lose the day. One post per day is enforced by
-// inserting `digest-<date>` into published_insights (unique insight_id).
-// If every channel fails, that dedup row is removed so a later run can retry.
+// Timing: scheduled in vercel.json at 17:00 and 18:00 UTC for the noon CT post,
+// plus catch-up slots at 17:15/17:45/18:15/18:45 and 19:00/20:00/21:00 UTC so
+// both CST and CDT get retries after a timeout. It posts when the
+// America/Chicago hour is 12. If a run lands late (after 12:00 CT through
+// Chicago hour 15) and today's digest has not gone out yet, it posts then as a
+// catch-up, so one delayed or skipped run does not lose the day. Catch-up
+// builds plays from each remaining game's last pre-tip read and leaves out
+// games that have already started. One post per day is enforced by inserting
+// `digest-<date>` into published_insights (unique insight_id). If every channel
+// fails, that dedup row is removed so a later run can retry.
 //
 // Manual checks (need the CRON_SECRET bearer):
 //   ?dry=1    build the digest and return the Discord payload, post nothing.
@@ -29,6 +33,11 @@ import { filterPublishedPlays } from '../_lib/digest/publishedSports.js';
 import { isPublishedDigestPlay } from '../_lib/digest/serverDigest.js';
 import { lockFreeSamples } from '../_lib/freeSampleLog.js';
 import { recordDigestPost } from '../_lib/discord/topSignals.js';
+import { buildDigestPlaysFromPretipRows, filterUnstartedDigestPlays, scheduleReady } from '../_lib/digest/pretipDigest.js';
+import { loadScheduleForDate } from '../_lib/nba/tipFreeze.js';
+import { readRowsForDate } from '../_lib/nba/propLog.js';
+
+export const _test = { now: null, buildDigest: null, loadSchedule: null, readRows: null };
 
 const TIER_COLOR = { elite: 16742973, platinum: 6740200, gold: 13041469, verified: 6740200 };
 const POST_HOUR = 12;      // noon Central
@@ -98,10 +107,16 @@ async function postZapier(url, plays, date) {
 export function chicagoNow(now = new Date()) {
   const fmt = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', hour12: false
+    hour: '2-digit', minute: '2-digit', hour12: false
   });
   const p = Object.fromEntries(fmt.formatToParts(now).map(x => [x.type, x.value]));
-  return { date: `${p.year}-${p.month}-${p.day}`, hour: parseInt(p.hour, 10) % 24 };
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: parseInt(p.hour, 10) % 24, minute: parseInt(p.minute, 10) };
+}
+
+export function isDigestCatchup(hour, minute = 0) {
+  if (hour > POST_HOUR && hour <= CATCHUP_UNTIL) return true;
+  if (hour === POST_HOUR && Number(minute || 0) >= 15) return true;
+  return false;
 }
 
 function sanitizeCached(plays) {
@@ -122,60 +137,101 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'unauthorized', cron_secret_set: !!E.cronSecret });
   }
 
-  const { date, hour } = chicagoNow();
+  const now = _test.now || new Date();
+  const { date, hour, minute } = chicagoNow(now);
+  const catchUp = isDigestCatchup(hour, minute);
   const inWindow = hour === POST_HOUR || (hour > POST_HOUR && hour <= CATCHUP_UNTIL);
   if (!inWindow && !force && !dry) {
-    log('skipped_outside_window', { date, central_hour: hour });
+    log('skipped_outside_window', { date, central_hour: hour, central_minute: minute });
     return res.status(200).json({ skipped: 'outside_post_window', date, central_hour: hour });
   }
 
   let supabase = null;
   if (E.supabaseUrl && E.supabaseKey) supabase = createClient(E.supabaseUrl, E.supabaseKey);
   const db = { configured: !!supabase };
+  const loadSchedule = _test.loadSchedule || loadScheduleForDate;
 
-  // 1. Client-cached digest (unchanged behaviour when present)
   let plays = [];
   let source = 'none';
-  if (supabase) {
-    const { data, error } = await supabase.from('digest_cache').select('plays').eq('date', date).maybeSingle();
-    if (error) {
-      db.digest_cache_error = error.message;
-      log('digest_cache_read_error', { date, error: error.message });
-    } else if (data) {
-      plays = sanitizeCached(data.plays);
-      if (plays.length) source = 'cached';
-      else if (Array.isArray(data.plays) && data.plays.length) {
-        log('digest_cache_unpublished_only', { date, cached: data.plays.length });
-      }
-    }
-  }
-
-  // 2. Server-side generation when nothing was cached today
   let generated = null;
-  if (!plays.length) {
+  let sports;
+  let catchupFreeSamples = [];
+
+  if (catchUp) {
+    let schedule = [];
+    try { schedule = await loadSchedule(date); } catch (_) { schedule = []; }
+    if (!scheduleReady(schedule)) {
+      log('skipped_catchup_schedule_unavailable', { date, central_hour: hour, central_minute: minute });
+      return res.status(200).json({ skipped: 'catchup_schedule_unavailable', date, central_hour: hour, catch_up: true });
+    }
     try {
-      generated = await buildServerDigest({ date });
-      plays = filterPublishedPlays(generated.plays).filter(isPublishedDigestPlay);
-      if (plays.length) source = 'generated';
+      const readRows = _test.readRows || readRowsForDate;
+      const day = await readRows(date);
+      const built = buildDigestPlaysFromPretipRows(day && day.ok ? day.rows : [], {
+        schedule, now, excludeStarted: true,
+      });
+      plays = built.plays;
+      catchupFreeSamples = built.freeSamples;
+      if (plays.length) source = 'pretip_catchup';
+      sports = { nba: { plays: plays.length, source: 'pretip_catchup' } };
     } catch (e) {
       generated = { error: String(e?.message || e), sports: {} };
-      log('generation_error', { date, error: generated.error });
+      log('catchup_generation_error', { date, error: generated.error });
     }
-  }
-  const sports = generated ? generated.sports : undefined;
-  let freeSamplesLocked = 0;
-  if (!dry && generated && generated.freeSamples && Array.isArray(generated.freeSamples.nba) && generated.freeSamples.nba.length) {
+  } else {
+    // 1. Client-cached digest (unchanged behaviour when present)
+    if (supabase) {
+      const { data, error } = await supabase.from('digest_cache').select('plays').eq('date', date).maybeSingle();
+      if (error) {
+        db.digest_cache_error = error.message;
+        log('digest_cache_read_error', { date, error: error.message });
+      } else if (data) {
+        plays = sanitizeCached(data.plays);
+        if (plays.length) source = 'cached';
+        else if (Array.isArray(data.plays) && data.plays.length) {
+          log('digest_cache_unpublished_only', { date, cached: data.plays.length });
+        }
+      }
+    }
+
+    // 2. Server-side generation when nothing was cached today
+    if (!plays.length) {
+      try {
+        const build = _test.buildDigest || buildServerDigest;
+        generated = await build({ date });
+        plays = filterPublishedPlays(generated.plays).filter(isPublishedDigestPlay);
+        if (plays.length) source = 'generated';
+      } catch (e) {
+        generated = { error: String(e?.message || e), sports: {} };
+        log('generation_error', { date, error: generated.error });
+      }
+    }
+    sports = generated ? generated.sports : undefined;
     try {
-      freeSamplesLocked = await lockFreeSamples({ date, sport: 'nba', picks: generated.freeSamples.nba });
+      const schedule = await loadSchedule(date);
+      if (scheduleReady(schedule)) {
+        const filtered = filterUnstartedDigestPlays(plays, schedule, now);
+        if (filtered.ok) plays = filtered.plays;
+      }
+    } catch (_) { /* noon post still goes out if the schedule lookup fails */ }
+  }
+
+  let freeSamplesLocked = 0;
+  const freeNba = catchUp
+    ? catchupFreeSamples
+    : (generated && generated.freeSamples && Array.isArray(generated.freeSamples.nba) ? generated.freeSamples.nba : []);
+  if (!dry && freeNba.length) {
+    try {
+      freeSamplesLocked = await lockFreeSamples({ date, sport: 'nba', picks: freeNba });
     } catch (e) {
       log('free_sample_lock_error', { date, error: String(e?.message || e) });
     }
   }
-  log('digest_built', { date, central_hour: hour, source, plays: plays.length, free_samples_locked: freeSamplesLocked, sports, db });
+  log('digest_built', { date, central_hour: hour, central_minute: minute, catch_up: catchUp, source, plays: plays.length, free_samples_locked: freeSamplesLocked, sports, db });
 
   if (dry) {
     return res.status(200).json({
-      dry_run: true, date, central_hour: hour, source, plays: plays.length, sports, db,
+      dry_run: true, date, central_hour: hour, central_minute: minute, catch_up: catchUp, source, plays: plays.length, sports, db,
       channels_configured: { discord: !!E.discord, zapier: !!E.zap },
       payload: plays.length ? digestEmbed(plays, date) : null,
     });
@@ -239,6 +295,6 @@ export default async function handler(req, res) {
 
   log(anySent ? 'posted' : 'post_failed', { date, source, plays: plays.length, channels, dedup, digest_recorded: digestRecorded });
   return res.status(anySent ? 200 : 502).json({
-    date, central_hour: hour, catch_up: hour !== POST_HOUR, source, plays: plays.length, free_samples_locked: freeSamplesLocked, sports, channels, dedup, digest_recorded: digestRecorded, db,
+    date, central_hour: hour, central_minute: minute, catch_up: catchUp, source, plays: plays.length, free_samples_locked: freeSamplesLocked, sports, channels, dedup, digest_recorded: digestRecorded, db,
   });
 }

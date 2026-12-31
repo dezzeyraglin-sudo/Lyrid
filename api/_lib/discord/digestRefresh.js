@@ -92,6 +92,9 @@ export async function refreshPostedDigest({
     return { ok: true, skipped: rec && rec.status === 'none' ? 'digest_not_posted' : 'digest_record_unavailable', record: rec };
   }
   const slate = Array.isArray(schedule) ? schedule : await loadScheduleForDate(date);
+  if (!Array.isArray(slate) || !slate.length) {
+    return { ok: true, skipped: 'freeze_schedule_unavailable', plays: (rec.plays || []).length };
+  }
   const frozenNext = freezeDigestPlays(rec.plays, plays, slate, now);
   const nextPlays = frozenNext.filter(isPublishedDigestPlay).slice(0, DIGEST_MAX_PLAYS);
   const diff = diffDigestPlays(rec.plays, nextPlays, reasonsByKey);

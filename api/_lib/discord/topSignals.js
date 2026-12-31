@@ -24,6 +24,11 @@
 
 import { gradeSide, pretipGradeLine } from '../nba/propLog.js';
 import { isPublishedSport } from '../digest/publishedSports.js';
+import {
+  buildDigestPlaysFromPretipRows,
+  noonPlaysFromRecord,
+  reconstructNoonPlaysFromCorrections,
+} from '../digest/pretipDigest.js';
 
 export const DIGEST_MAX_PLAYS = 8;   // digestEmbed: plays.slice(0, 8); serverDigest MAX_PLAYS
 export const DIGEST_TABLE = 'discord_digest_posts';
@@ -202,10 +207,31 @@ export async function recordDigestPost({ date, source, plays, messageId = null, 
       const txt = await res.text().catch(() => '');
       return { ok: false, missing: isMissingTable(res.status, txt), error: res.status + ' ' + txt.slice(0, 200) };
     }
+    await fillMissingDigestMeta({ date, source, plays: shown, messageId, env, fetchImpl });
     return { ok: true, plays: shown.length };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }
+}
+
+async function fillMissingDigestMeta({ date, source, plays, messageId, env, fetchImpl }) {
+  const current = await readDigestPost(date, { env, fetchImpl });
+  if (!current || current.status !== 'recorded') return;
+  const patch = {};
+  if ((!Array.isArray(current.originalPlays) || !current.originalPlays.length) && Array.isArray(plays) && plays.length) {
+    patch.original_plays = plays;
+  }
+  if (!current.messageId && messageId) patch.message_id = String(messageId);
+  if (!Object.keys(patch).length) return;
+  const c = cfg(env);
+  if (!c.ok) return;
+  try {
+    await fetchImpl(c.base + '/rest/v1/' + DIGEST_TABLE + '?date=eq.' + encodeURIComponent(date), {
+      method: 'PATCH',
+      headers: hdr(c.key, { Prefer: 'return=minimal' }),
+      body: JSON.stringify(patch),
+    });
+  } catch (_) { /* best-effort: the first insert already stored plays */ }
 }
 
 export async function updateDigestPost({ date, plays, correction, env = process.env, fetchImpl = fetch } = {}) {
@@ -272,7 +298,7 @@ export async function readDigestPost(date, { env = process.env, fetchImpl = fetc
       plays: Array.isArray(rows[0].plays) ? rows[0].plays : [],
       source: rows[0].source || null,
       messageId: rows[0].message_id || null,
-      originalPlays: Array.isArray(rows[0].original_plays) ? rows[0].original_plays : (Array.isArray(rows[0].plays) ? rows[0].plays : []),
+      originalPlays: Array.isArray(rows[0].original_plays) ? rows[0].original_plays : null,
       corrections: Array.isArray(rows[0].corrections) ? rows[0].corrections : [],
     };
   } catch (e) {
@@ -297,19 +323,42 @@ export function rowsLoggedByDigestTime(rows, date) {
  * Resolve yesterday's top signals.
  * @returns {{ mode: 'posted'|'recomputed', reason: string|null, signals: object[], otherSports: object[] }}
  */
-export async function resolveTopSignals({ date, rows, readDigest = readDigestPost } = {}) {
+function gradePostedPlays(plays, rows) {
+  const signals = [];
+  const otherSports = [];
+  for (const p of (Array.isArray(plays) ? plays : []).slice(0, DIGEST_MAX_PLAYS)) {
+    const sig = parseDigestPlay(p);
+    if (sig) signals.push(gradeSignal(sig, rows));
+    else if (isPublishedSport(p && p.sport)) otherSports.push(p);
+  }
+  return { signals, otherSports };
+}
+
+export async function resolveTopSignals({ date, rows, readDigest = readDigestPost, schedule = [] } = {}) {
   const all = Array.isArray(rows) ? rows : [];
   const rec = await readDigest(date);
   if (rec && rec.status === 'recorded') {
-    const plays = rec.plays.slice(0, DIGEST_MAX_PLAYS);
-    const signals = [];
-    const otherSports = [];
-    for (const p of plays) {
-      const sig = parseDigestPlay(p);
-      if (sig) signals.push(gradeSignal(sig, all));
-      else if (isPublishedSport(p && p.sport)) otherSports.push(p);
+    let plays = noonPlaysFromRecord(rec);
+    let reason = null;
+    if (!plays) {
+      const rebuilt = reconstructNoonPlaysFromCorrections(rec.plays, rec.corrections);
+      if (rebuilt.length) {
+        plays = rebuilt;
+        reason = 'rebuilt_from_corrections';
+      } else {
+        const pretip = buildDigestPlaysFromPretipRows(all, { schedule, excludeStarted: false });
+        plays = pretip.plays;
+        reason = plays.length ? 'rebuilt_from_pretip_log' : 'noon_list_missing';
+      }
     }
-    return { mode: 'posted', reason: null, signals, otherSports, digestSource: rec.source || null };
+    const graded = gradePostedPlays(plays, all);
+    return {
+      mode: 'posted',
+      reason,
+      signals: graded.signals,
+      otherSports: graded.otherSports,
+      digestSource: rec.source || null,
+    };
   }
   const pool = rowsLoggedByDigestTime(all, date);
   const signals = rankTopSignals(pool, DIGEST_MAX_PLAYS).map(r => gradeSignal({

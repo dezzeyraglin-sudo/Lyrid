@@ -232,6 +232,15 @@ test('digest freeze keeps started-game posts and drops post-tip adds', () => {
   assert.deepEqual(frozen.map((p) => p.matchup), ['Jabari Smith Jr. vs GS']);
 });
 
+test('digest freeze fails closed when the schedule is missing or a play cannot be matched', () => {
+  const prev = [{ sport: 'NBA', market: 'Pts+Reb', matchup: 'Jabari Smith Jr. vs GS', lean: 'UNDER 20.5', tier: 'STRONG' }];
+  const next = [{ sport: 'NBA', market: 'Reb+Ast', matchup: 'Zion Williamson vs DET', lean: 'UNDER 8.5', tier: 'STRONG' }];
+  assert.deepEqual(freezeDigestPlays(prev, next, [], RESCAN_0500).map((p) => p.matchup), ['Jabari Smith Jr. vs GS']);
+  assert.deepEqual(freezeDigestPlays(prev, next, null, RESCAN_0500).map((p) => p.matchup), ['Jabari Smith Jr. vs GS']);
+  const unmatched = freezeDigestPlays(prev, [{ sport: 'NBA', market: 'Points', matchup: 'Unknown Player', lean: 'UNDER 10.5', tier: 'STRONG' }], SCHEDULE_DEC30, RESCAN_0500);
+  assert.deepEqual(unmatched.map((p) => p.matchup), ['Jabari Smith Jr. vs GS']);
+});
+
 test('refreshPostedDigest does not add a TAKE from a final game', async () => {
   const calls = [];
   const orig = globalThis.fetch;

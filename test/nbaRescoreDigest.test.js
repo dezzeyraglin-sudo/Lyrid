@@ -146,6 +146,11 @@ test('refreshPostedDigest edits the stored Discord message in place', async () =
       date: DATE,
       plays: [{ sport: 'NBA', market: 'Pts+Reb', matchup: 'Amen Thompson vs GS', lean: 'UNDER 23.5', tier: 'STRONG' }],
       reasonsByKey: { 'nba|pts+reb|tyrese maxey vs phx|under 29.5': 'Embiid ruled out' },
+      schedule: [
+        { eventId: '1', date: '2026-12-31T02:00:00Z', status: 'STATUS_SCHEDULED', home: { abbr: 'PHX' }, away: { abbr: 'PHI' } },
+        { eventId: '2', date: '2026-12-31T03:00:00Z', status: 'STATUS_SCHEDULED', home: { abbr: 'GS' }, away: { abbr: 'HOU' } },
+      ],
+      now: new Date('2026-12-30T21:00:00Z'),
     });
     assert.equal(out.ok, true);
     assert.equal(out.edited, true);
@@ -183,6 +188,10 @@ test('refreshPostedDigest posts a correction when the original message cannot be
     const out = await refreshPostedDigest({
       date: DATE,
       plays: [],
+      schedule: [
+        { eventId: '1', date: '2026-12-31T02:00:00Z', status: 'STATUS_SCHEDULED', home: { abbr: 'PHX' }, away: { abbr: 'BOS' } },
+      ],
+      now: new Date('2026-12-30T21:00:00Z'),
     });
     assert.equal(out.postedCorrection, true);
     const post = calls.find((c) => c.method === 'POST' && c.url.includes('discord.test'));
@@ -239,6 +248,8 @@ test('early-tip days rescan at least an hour before first tip and never publish 
   assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-12-31T17:00:00Z'), noonTipCst), true); // 11:00 AM CST
   assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-12-31T17:30:00Z'), noonTipCst), true); // 11:30 AM CST
   assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-12-31T16:00:00Z'), noonTipCst), false); // 10:00 AM CST
+  assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-12-31T18:00:00Z'), noonTipCst), false); // 12:00 PM CST digest slot
+  assert.equal(rescan.inDigestPostSlot(12, 0), true);
   assert.equal(rescan.inRescanWindow(12, 0), false);
 
   rescan._test.now = new Date('2026-12-31T17:00:00Z');
@@ -257,6 +268,7 @@ test('early-tip days rescan at least an hour before first tip and never publish 
   assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-07-02T16:00:00Z'), noonTipCdt), true); // 11:00 AM CDT
   assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-07-02T16:30:00Z'), noonTipCdt), true); // 11:30 AM CDT
   assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-07-02T15:00:00Z'), noonTipCdt), false); // 10:00 AM CDT
+  assert.equal(rescan.inEarlyTipRescanWindow(new Date('2026-07-02T17:00:00Z'), noonTipCdt), false); // 12:00 PM CDT digest slot
 
   rescan._test.now = new Date('2026-07-02T16:30:00Z');
   const cdt = { statusCode: 0, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };

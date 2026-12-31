@@ -117,6 +117,7 @@ export default async function handler(req, res) {
   // digest), including LEAN plays the digest actually published. Exact posted
   // plays when recorded; otherwise recomputed + labelled.
   const top = await resolveTopSignals({ date, rows: dayRead.rows });
+  if (top.reason) log('top_signals_noon_list', { ...clock, reason: top.reason, mode: top.mode, count: top.signals.length });
   const topTally = tallySignals(top.signals);
 
   if (topTally.decided === 0) {

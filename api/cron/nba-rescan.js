@@ -9,11 +9,11 @@
 // never rewrites free_sample_log.
 //
 // Timing: every 30 minutes from 18:00 UTC through 04:30 UTC. That covers
-// ~12:00/1:00 PM CT through late tip-offs in both CST and CDT, and starts
-// after the noon digest window. Extra 15:00–17:30 UTC slots cover early tips
-// in both offsets (10:00/11:00 AM CT). Those early runs execute only when the
-// first tip is soon enough that 12:30 CT is less than an hour before tip-off,
-// and they never publish Discord.
+// ~12:00/1:00 PM CT through late tip-offs in both CST and CDT. Extra
+// 15:00–17:30 UTC slots cover early tips in both offsets (10:00/11:00 AM CT).
+// Those early runs execute only when the first tip is soon enough that 12:30 CT
+// is less than an hour before tip-off, they never publish Discord, and they
+// never run in the 12:00 PM CT digest slot (CST or CDT).
 //
 // Auth: CRON_SECRET bearer, same pattern as the other NBA crons.
 // Manual: ?dry=1 rebuilds the board + digest payload and writes nothing to Discord.
@@ -62,12 +62,20 @@ export function inRescanWindow(hour, minute = 0) {
   return false;
 }
 
+// The noon digest posts at 12:00 CT. Early-tip rescans must not share that slot
+// in CST or CDT: a full board rebuild takes ~33s and the digest 20–35s, and
+// both Vercel functions time out at 60s when they overlap.
+export function inDigestPostSlot(hour, minute = 0) {
+  return Number(hour) === 12 && Number(minute || 0) < 30;
+}
+
 // Days whose first tip is before 1:30 PM CT do not get a full hour of coverage
 // from the 12:30 window. Allow automatic rescans from one hour before that tip
-// until the normal window opens. America/Chicago handles CST and CDT.
+// until noon CT. America/Chicago handles CST and CDT. 11:00 and 11:30 still run.
 export function inEarlyTipRescanWindow(now, schedule) {
   const clock = chicagoNow(now);
   if (inRescanWindow(clock.hour, clock.minute || 0)) return false;
+  if (inDigestPostSlot(clock.hour, clock.minute || 0)) return false;
   const first = firstScheduleTipMs(schedule);
   if (first == null) return false;
   const tipClock = chicagoNow(new Date(first));
@@ -75,7 +83,7 @@ export function inEarlyTipRescanWindow(now, schedule) {
   if (tipMin >= NORMAL_RESCAN_START_MIN + 60) return false;
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
   if (!Number.isFinite(nowMs) || nowMs < first - EARLY_RESCAN_LEAD_MS) return false;
-  return chicagoMinutes(clock.hour, clock.minute) < NORMAL_RESCAN_START_MIN;
+  return chicagoMinutes(clock.hour, clock.minute) < 12 * 60;
 }
 
 export function shouldSkipDiscordRefresh(hour, minute = 0) {
