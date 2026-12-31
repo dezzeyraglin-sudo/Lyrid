@@ -20,6 +20,7 @@ import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { chicagoNow } from '../_lib/discord/nbaResults.js';
 import { buildServerDigest } from '../_lib/digest/serverDigest.js';
 import { refreshPostedDigest } from '../_lib/discord/digestRefresh.js';
+import { loadScheduleForDate } from '../_lib/nba/tipFreeze.js';
 
 export const _test = { now: null, buildDigest: null, refreshDigest: null };
 
@@ -74,7 +75,8 @@ export default async function handler(req, res) {
   if (!dry) {
     try {
       const runRefresh = _test.refreshDigest || refreshPostedDigest;
-      refresh = await runRefresh({ date, plays });
+      const schedule = await loadScheduleForDate(date);
+      refresh = await runRefresh({ date, plays, schedule, now });
     } catch (e) {
       refresh = { ok: false, error: String(e?.message || e) };
       log('digest_refresh_failed', { date, error: refresh.error });

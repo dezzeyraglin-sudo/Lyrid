@@ -10,7 +10,7 @@
 // and are graded on the next daily run, which retries every ungraded past date.
 
 import { fetchSchedule, fetchGameSummary } from '../_lib/nba/espnClient.js';
-import { readUngraded, gradeSettled, actualForMarket, gradeSide, logConfigured } from '../_lib/nba/propLog.js';
+import { readUngraded, gradeSettled, actualForMarket, gradeSide, logConfigured, pretipGradeLine } from '../_lib/nba/propLog.js';
 import { normNbaName } from '../nba/results.js';
 import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { readUngradedFreeSamples, gradeFreeSamplesForDate } from '../_lib/freeSampleLog.js';
@@ -99,7 +99,8 @@ export default async function handler(req, res) {
           voided++;
           return;
         }
-        const result = gradeSide(p.side, actual, p.line != null ? Number(p.line) : null);
+        const gradeLine = pretipGradeLine(p);
+        const result = gradeSide(p.side, actual, gradeLine);
         if (!result) { pending++; return; }
         await gradeSettled(p.pick_id, result, actual, p.analysis_context ?? null, bp);
         graded++;

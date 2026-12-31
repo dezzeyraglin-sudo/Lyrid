@@ -8,6 +8,7 @@ import {
   readDigestPost, updateDigestPost, digestPlayKey, digestPlaySnapshot, DIGEST_MAX_PLAYS,
 } from './topSignals.js';
 import { isPublishedDigestPlay } from '../digest/serverDigest.js';
+import { freezeDigestPlays, loadScheduleForDate } from '../nba/tipFreeze.js';
 
 export const DIGEST_FOOTER = 'Lyrid • analytics, not advice • full board at lyrid.app';
 
@@ -84,12 +85,15 @@ export async function refreshPostedDigest({
   env = process.env,
   fetchImpl = fetch,
   now = new Date(),
+  schedule = null,
 } = {}) {
   const rec = await readDigestPost(date, { env, fetchImpl });
   if (!rec || rec.status !== 'recorded') {
     return { ok: true, skipped: rec && rec.status === 'none' ? 'digest_not_posted' : 'digest_record_unavailable', record: rec };
   }
-  const nextPlays = (Array.isArray(plays) ? plays : []).filter(isPublishedDigestPlay).slice(0, DIGEST_MAX_PLAYS);
+  const slate = Array.isArray(schedule) ? schedule : await loadScheduleForDate(date);
+  const frozenNext = freezeDigestPlays(rec.plays, plays, slate, now);
+  const nextPlays = frozenNext.filter(isPublishedDigestPlay).slice(0, DIGEST_MAX_PLAYS);
   const diff = diffDigestPlays(rec.plays, nextPlays, reasonsByKey);
   if (!diff.changed) return { ok: true, skipped: 'unchanged', plays: nextPlays.length };
 
