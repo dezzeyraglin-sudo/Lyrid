@@ -207,7 +207,11 @@ test('vercel.json runs nba-grade at 08:00 UTC and leaves other crons unchanged',
   assert.deepEqual(byPath['/api/cron/nba-grade'], ['0 8 * * *']);
   assert.deepEqual(byPath['/api/cron/post-nba-results'], ['30 11 * * *', '30 12 * * *']);
   assert.deepEqual(byPath['/api/cron/grade-parlays'], ['0 9 * * *']);
-  assert.deepEqual(byPath['/api/cron/post-digest'], ['0 17 * * *', '0 18 * * *']);
+  assert.deepEqual(byPath['/api/cron/post-digest'], [
+    '0 17 * * *', '15 17 * * *', '45 17 * * *',
+    '0 18 * * *', '15 18 * * *', '45 18 * * *',
+    '0 19 * * *', '0 20 * * *', '0 21 * * *',
+  ]);
   assert.deepEqual(byPath['/api/cron/nba-rescan'], ['*/30 15-17 * * *', '*/30 18-23 * * *', '*/30 0-5 * * *']);
 });
 

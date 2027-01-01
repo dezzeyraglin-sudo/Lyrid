@@ -137,6 +137,32 @@ test('fallback ranking: digest rule (STRONG first, edge desc), capped at 8, skip
   assert.deepEqual(leanOnly.map(r => r.player).sort(), ['Lean Guy', 'Lean Two']);
 });
 
+test('resolveTopSignals: recorded digest grades original_plays, not later corrections', async () => {
+  const original = [
+    digestPlay('Juliet Ten', 'Rebounds', 'UNDER 7.5'),
+    digestPlay('Alpha One', 'Points', 'UNDER 20.5'),
+  ];
+  const corrected = [digestPlay('Kilo Eleven', 'Assists', 'OVER 3.5')];
+  const top = await resolveTopSignals({
+    date: D, rows: BOARD,
+    readDigest: async () => ({ status: 'recorded', plays: corrected, originalPlays: original }),
+  });
+  assert.equal(top.mode, 'posted');
+  assert.deepEqual(top.signals.map(s => s.player), ['Juliet Ten', 'Alpha One']);
+});
+
+test('resolveTopSignals: empty noon snapshot rebuilds from pretip TAKE reads instead of skipping', async () => {
+  const rows = BOARD.map(r => ({ ...r, verdict: r.player === 'Alpha One' || r.player === 'Bravo Two' ? 'TAKE' : 'LEAN', locked_verdict: r.player === 'Alpha One' ? 'TAKE' : null }));
+  const top = await resolveTopSignals({
+    date: D, rows,
+    readDigest: async () => ({ status: 'recorded', plays: [], originalPlays: null, corrections: [] }),
+  });
+  assert.equal(top.mode, 'posted');
+  assert.equal(top.reason, 'rebuilt_from_pretip_log');
+  assert.ok(top.signals.some(s => s.player === 'Alpha One'));
+  assert.ok(top.signals.every(s => s.result === 'win' || s.result === 'loss' || s.result === 'push' || s.result === 'void' || s.result == null));
+});
+
 test('resolveTopSignals: recorded digest -> exact posted plays only', async () => {
   const plays = [
     digestPlay('Juliet Ten', 'Rebounds', 'UNDER 7.5'),
@@ -252,6 +278,7 @@ test('recordDigestPost stores the first 8 plays as shown; first record for a dat
   const w = await recordDigestPost({ date: D, source: 'generated', plays });
   assert.equal(w.ok, true);
   assert.equal(writes[0].plays.length, 8);
+  assert.equal(writes[0].original_plays.length, 8);
   await recordDigestPost({ date: D, source: 'cached', plays: [] });
   const r = await readDigestPost(D);
   assert.equal(r.status, 'recorded');
@@ -396,6 +423,21 @@ test('handler: unrecorded LEAN-only day recomputes top signals instead of skippi
   assert.ok(r.body.top_signals.picks.some(p => p.player === 'Derik Queen'));
   assert.ok(r.body.top_signals.picks.some(p => p.player === 'Jeremiah Fears'));
   assert.equal(posts.length, 0);
+});
+
+test('handler: emptied Dec 30 digest row rebuilds pretip TAKE reads instead of skipping', async () => {
+  hooks.now = new Date('2026-12-31T12:30:00Z'); // 6:30 AM CST
+  propLog = [
+    { pick_id: '2026-12-30|Alpha One|points|under', date: '2026-12-30', player: 'Alpha One', player_id: 'a1', market: 'points', side: 'under', line: 20.5, projection: 8, logged_at: '2026-12-30T18:00:00Z', result: 'win', actual: 15, verdict: 'TAKE', locked_verdict: 'TAKE', locked_line: 20.5, game_id: 'g1' },
+    { pick_id: '2026-12-30|Bravo Two|pra|under', date: '2026-12-30', player: 'Bravo Two', player_id: 'b2', market: 'pra', side: 'under', line: 30.5, projection: 14, logged_at: '2026-12-30T18:00:00Z', result: 'loss', actual: 35, verdict: 'TAKE', locked_verdict: 'TAKE', locked_line: 30.5, game_id: 'g1' },
+  ];
+  digestRows = [{ date: '2026-12-30', source: 'generated', plays: [], original_plays: null, corrections: [] }];
+  const r = await call();
+  assert.equal(r.body.posted, true, JSON.stringify(r.body));
+  assert.equal(r.body.date, '2026-12-30');
+  assert.equal(r.body.top_signals.mode, 'posted');
+  assert.ok(r.body.top_signals.count >= 1);
+  assert.match(posts[0].embeds[0].description, /Alpha One/);
 });
 
 test('handler: nothing to report skips without posting', async () => {

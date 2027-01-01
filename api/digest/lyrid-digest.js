@@ -117,3 +117,19 @@ function lyridBuildDigest() {
   return { date, plays: plays.slice(0, DIGEST_MAX) };
 }
 
+// Vercel treats every file under /api as a serverless function. This builder is
+// client-side (index.html already inlines lyridBuildDigest). Export a handler so
+// GET /api/digest/lyrid-digest does not fail with "No exports found in module".
+export { lyridBuildDigest };
+
+export default function handler(req, res) {
+  if (req && req.method && req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(405).json({ error: 'method_not_allowed' });
+  }
+  return res.status(200).json({
+    ok: true,
+    client_only: true,
+    hint: 'This digest builder runs in the browser. Use /api/cron/post-digest or /api/digest/cache.',
+  });
+}
+

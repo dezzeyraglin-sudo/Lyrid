@@ -126,13 +126,31 @@ export function digestPlayHasStarted(play, schedule, now = new Date()) {
   return gameHasStarted(game, now);
 }
 
+export function digestScheduleReady(schedule) {
+  return Array.isArray(schedule) && schedule.length > 0;
+}
+
+// Fail closed: a missing schedule or an unmatched NBA play is treated as
+// unknown, never as "not started".
+export function digestPlayFreezeState(play, schedule, now = new Date()) {
+  if (String(play && play.sport || '').toUpperCase() !== 'NBA') return 'open';
+  if (!digestScheduleReady(schedule)) return 'unknown';
+  const game = gameForDigestPlay(play, schedule);
+  if (!game) return 'unknown';
+  return gameHasStarted(game, now) ? 'started' : 'open';
+}
+
 // Keep posted plays whose games have started. Drop live-board adds from started
-// games. Pre-tip games still follow the live TAKE list.
+// games. Pre-tip games still follow the live TAKE list. If the schedule is
+// missing or any NBA play cannot be matched, keep the previous list unchanged.
 export function freezeDigestPlays(prevPlays, nextPlays, schedule, now = new Date()) {
   const prev = Array.isArray(prevPlays) ? prevPlays : [];
   const next = Array.isArray(nextPlays) ? nextPlays : [];
-  const startedPrev = prev.filter((p) => digestPlayHasStarted(p, schedule, now));
-  const openNext = next.filter((p) => !digestPlayHasStarted(p, schedule, now));
+  if (!digestScheduleReady(schedule)) return prev.slice();
+  const unknown = [...prev, ...next].some((p) => digestPlayFreezeState(p, schedule, now) === 'unknown');
+  if (unknown) return prev.slice();
+  const startedPrev = prev.filter((p) => digestPlayFreezeState(p, schedule, now) === 'started');
+  const openNext = next.filter((p) => digestPlayFreezeState(p, schedule, now) === 'open');
   const seen = new Set();
   const out = [];
   for (const p of [...startedPrev, ...openNext]) {
