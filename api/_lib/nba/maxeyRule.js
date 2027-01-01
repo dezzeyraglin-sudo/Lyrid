@@ -131,7 +131,16 @@ export function buildMaxeyTeam({
       || slate.injuryStatus
       || raw.status
       || 'Available';
-    const mpg = num(slate.seasonMpg) ?? num(raw.seasonMpg) ?? num(adv && adv.mp);
+    const advMp = num(adv && adv.mp);
+    const advG = num(adv && adv.g);
+    // bbref advanced MP is a season total. Test fixtures sometimes pass a
+    // per-game value in the same field, which is never above 48.
+    const bbrefMpg = advMp == null ? null : (advG && advMp > 48 ? advMp / advG : advMp);
+    const mpg = num(slate.seasonMpg) ?? num(raw.seasonMpg) ?? bbrefMpg;
+    const minL10 = num(slate.rolePregame && slate.rolePregame.recentMinutes && slate.rolePregame.recentMinutes.minL10)
+      ?? num(slate.minL10) ?? num(raw.minL10);
+    const games = num(slate.rolePregame && slate.rolePregame.history && slate.rolePregame.history.g)
+      ?? num(adv && adv.g);
     const usgPct = num(slate.usgPct) ?? num(slate.drivers && slate.drivers.usgPct) ?? num(adv && adv.usgPct);
     const gsRatio = gsRatioOf(adv, slate);
     const estimatedRole = (slate.rolePregame && slate.rolePregame.history && slate.rolePregame.history.estimatedRole)
@@ -149,6 +158,8 @@ export function buildMaxeyTeam({
       status,
       usgPct,
       mpg,
+      minL10,
+      games,
       gsRatio,
       estimatedRole,
       confirmedStarter: confirmed === true || confirmed === false ? confirmed : null,

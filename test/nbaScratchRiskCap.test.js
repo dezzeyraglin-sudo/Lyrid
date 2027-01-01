@@ -16,6 +16,7 @@ import {
   applyScratchRiskCapToRow,
   evaluateScratchRisk,
   isUnresolvedScratchStatus,
+  isQualifyingScratchTeammate,
 } from '../api/_lib/nba/scratchRiskCap.js';
 import { isPublishedNbaTake, nbaPlaysFromAnalysis } from '../api/_lib/digest/serverDigest.js';
 import { selectFromVerdictBoard, selectFromPropLog } from '../api/_lib/x/backupPost.js';
@@ -190,6 +191,62 @@ await test('a bench non-top-usage Questionable teammate does not cap TAKE', () =
   assert.equal(applyScratchRiskCapToRow(takeRow(), team, snapshot).verdict, 'TAKE');
 });
 
+await test('deep-bench Day-To-Day teammate does not cap TAKE', () => {
+  const { team, snapshot } = miaTeam({
+    '5': { status: 'Day-To-Day', available: true, name: 'Bench Guard' },
+  });
+  const bench = (team.roster || []).find((p) => p.id === '5');
+  assert.ok(bench && bench.mpg < 15);
+  const out = applyScratchRiskCapToRow(takeRow(), team, snapshot);
+  assert.equal(out.verdict, 'TAKE');
+  assert.equal(out.scratchRiskCap.cap, false);
+  assert.equal((out.shadowTags || []).includes('scratch_risk_cap'), false);
+});
+
+await test('unknown role does not cap TAKE', () => {
+  const snapshot = buildInjurySnapshot({
+    date: '2026-12-31',
+    rosterIndex: { byId: { '1': { id: '1', name: 'Giannis Antetokounmpo', team: 'MIA', pos: 'F' } } },
+    injuryIdx: { '9': { status: 'Day-To-Day', available: true, name: 'Mystery Wing', team: 'MIA' } },
+    schedule: [{ eventId: '401910233', home: { abbr: 'OKC' }, away: { abbr: 'MIA' } }],
+    capturedAt: 't',
+  });
+  const team = { team: 'MIA', roster: [{ id: '1', name: 'Giannis Antetokounmpo', team: 'MIA', status: 'Available', usgPct: 37, mpg: 32, gsRatio: 1, games: 31 }], ranked: [], rankById: {} };
+  const out = applyScratchRiskCapToRow(takeRow(), team, snapshot);
+  assert.equal(out.verdict, 'TAKE');
+  assert.equal(out.scratchRiskCap.cap, false);
+  assert.ok((out.scratchRiskCap.unknownRole || []).some((p) => p.name === 'Mystery Wing'));
+  assert.ok((out.shadowTags || []).includes('scratch_risk_unknown_role'));
+  assert.equal((out.shadowTags || []).includes('scratch_risk_cap'), false);
+});
+
+await test('starter Day-To-Day teammate caps at LEAN', () => {
+  const { team, snapshot } = miaTeam({
+    '4': { status: 'Day-To-Day', available: true, name: 'Tim Hardaway Jr.' },
+  });
+  const starter = (team.roster || []).find((p) => p.id === '4');
+  assert.ok(starter && starter.gsRatio >= 0.5 && starter.games >= 10);
+  const out = applyScratchRiskCapToRow(takeRow(), team, snapshot);
+  assert.equal(out.verdict, 'LEAN');
+  assert.equal(out.scratchRiskCap.applied, true);
+  assert.ok(out.shadowTags.includes('scratch_risk_cap'));
+});
+
+await test('top-3 usage Day-To-Day teammate caps at LEAN', () => {
+  const team = {
+    team: 'MIA',
+    roster: [
+      { id: '1', name: 'Giannis Antetokounmpo', team: 'MIA', status: 'Available', usgPct: 28, mpg: 32, minL10: 32, gsRatio: 1, games: 31 },
+      { id: '2', name: 'Bam Adebayo', team: 'MIA', status: 'Available', usgPct: 22, mpg: 32, minL10: 32, gsRatio: 1, games: 31 },
+      { id: '6', name: 'Usage Wing', team: 'MIA', status: 'Day-To-Day', usgPct: 24, mpg: 20, minL10: 20, gsRatio: 0.2, games: 30 },
+      { id: '3', name: 'Tyler Herro', team: 'MIA', status: 'Available', usgPct: 18, mpg: 30, minL10: 30, gsRatio: 1, games: 28 },
+    ],
+  };
+  const out = applyScratchRiskCapToRow(takeRow(), team, null);
+  assert.equal(out.verdict, 'LEAN');
+  assert.equal(out.scratchRiskCap.teammates[0].name, 'Usage Wing');
+});
+
 await test('funnel promotion cannot restore TAKE while a qualifying teammate is unresolved', () => {
   const { team, snapshot } = miaTeam({
     '4': { status: 'Day-To-Day', available: true, name: 'Tim Hardaway Jr.' },
@@ -212,7 +269,10 @@ await test('LEAN and AVOID stay put; only TAKE is capped', () => {
     '4': { status: 'Questionable', available: true, name: 'Tim Hardaway Jr.' },
   });
   assert.equal(applyScratchRiskCapToRow(takeRow({ verdict: 'LEAN', isBet: false, tier: 'LEAN' }), team, snapshot).verdict, 'LEAN');
-  assert.equal(applyScratchRiskCapToRow(takeRow({ verdict: 'AVOID', isBet: false, tier: 'PASS' }), team, snapshot).verdict, 'AVOID');
+  const avoid = applyScratchRiskCapToRow(takeRow({ verdict: 'AVOID', isBet: false, tier: 'PASS' }), team, snapshot);
+  assert.equal(avoid.verdict, 'AVOID');
+  assert.equal(avoid.scratchRiskCap.cap, true);
+  assert.equal((avoid.shadowTags || []).includes('scratch_risk_cap'), false);
 });
 
 await test('digest, X backup, and daily-slip TAKE paths skip a capped row', () => {
@@ -256,9 +316,11 @@ await test('prop log stores scratch_risk_cap on shadow tags and analysis_context
     shadowTags: capped.shadowTags,
     scratchRiskCap: capped.scratchRiskCap,
     isBet: capped.isBet,
+    team: 'MIA',
   });
   assert.equal(row.verdict, 'LEAN');
   assert.ok(row.shadow_tags.includes('scratch_risk_cap'));
+  assert.equal(row.analysis_context.team, 'MIA');
   assert.equal(row.analysis_context.scratchRiskCap.cap, true);
   assert.equal(row.analysis_context.scratchRiskCap.teammates[0].name, 'Tim Hardaway Jr.');
 });

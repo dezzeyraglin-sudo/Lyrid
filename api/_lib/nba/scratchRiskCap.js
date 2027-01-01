@@ -5,10 +5,14 @@
 // then be ruled out after the board has already printed TAKE. Unders are
 // the expensive miss: the absence adds minutes and shots.
 //
+// A teammate qualifies only with positive role evidence: confirmed or
+// estimated starter, top-3 usage among rotation players, or recent
+// meaningful minutes. Missing role data does not qualify. Deep-bench
+// players never qualify.
+//
 // While that status is unresolved, the verdict cannot be TAKE. LEAN is the
 // ceiling. AVOID stays AVOID. Once the teammate is Active/Available or Out,
-// this cap lifts and the normal verdict path (including usage-spike /
-// teammates-out / Maxey) decides again.
+// this cap lifts and the normal verdict path decides again.
 //
 // The same ceiling applies when the player himself is Questionable,
 // Day-To-Day, or a game-time decision.
@@ -16,13 +20,17 @@
 // Guards only downgrade. Apply after funnel promotions, Maxey, and NUKE so
 // a rescan cannot upgrade a capped prop back to TAKE.
 
-import { sameNbaTeam, normalizeNbaTeam } from './teamAbbr.js';
-import {
-  TOP_USAGE_TEAMMATE,
-  isStarterRole,
-} from './maxeyRule.js';
+import { sameNbaTeam, normalizeNbaTeam, getByNbaTeam } from './teamAbbr.js';
+import { TOP_USAGE_TEAMMATE } from './maxeyRule.js';
 
 export const SCRATCH_RISK_TAG = 'scratch_risk_cap';
+export const SCRATCH_RISK_UNKNOWN_TAG = 'scratch_risk_unknown_role';
+export const ROTATION_MPG = 15;
+export const MEANINGFUL_L10_MPG = 24;
+export const STARTER_GS_RATIO = 0.5;
+export const STARTER_SAMPLE_GAMES = 10;
+
+const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
 const lastName = (n) => {
   const p = String(n || '').trim().split(/\s+/);
@@ -61,29 +69,54 @@ function selfStatusOf(row) {
     || null;
 }
 
-function roleUnknown(player) {
+export function recentMpgOf(player) {
+  if (!player) return null;
+  return num(player.minL10) ?? num(player.mpg) ?? num(player.seasonMpg);
+}
+
+export function roleEvidenceUnknown(player) {
   if (!player) return true;
-  return player.usgPct == null
-    && player.mpg == null
-    && player.gsRatio == null
-    && !player.estimatedRole
+  return recentMpgOf(player) == null
+    && num(player.usgPct) == null
+    && num(player.gsRatio) == null
     && player.confirmedStarter !== true
-    && player.confirmedStarter !== false;
+    && player.confirmedStarter !== false
+    && !player.estimatedRole;
+}
+
+function isOutOfRotation(player) {
+  const mpg = recentMpgOf(player);
+  return mpg != null && mpg < ROTATION_MPG;
+}
+
+function isEstimatedStarter(player) {
+  if (!player) return false;
+  if (player.confirmedStarter === true) return true;
+  const gs = num(player.gsRatio);
+  const games = num(player.games) ?? num(player.g);
+  if (gs != null && gs >= STARTER_GS_RATIO && games != null && games >= STARTER_SAMPLE_GAMES) return true;
+  return false;
+}
+
+function rotationUsageRank(player, teamCtx) {
+  if (!player || player.id == null || !teamCtx) return null;
+  const rotation = (teamCtx.roster || [])
+    .filter((p) => p && num(p.usgPct) != null && !isOutOfRotation(p) && recentMpgOf(p) != null)
+    .slice()
+    .sort((a, b) => num(b.usgPct) - num(a.usgPct));
+  const idx = rotation.findIndex((p) => String(p.id) === String(player.id));
+  return idx >= 0 ? idx + 1 : null;
 }
 
 export function isQualifyingScratchTeammate(player, teamCtx) {
   if (!player) return false;
-  if (isStarterRole(player)) return true;
-  const ranked = (teamCtx && teamCtx.ranked) || [];
-  const topIds = new Set(ranked.slice(0, TOP_USAGE_TEAMMATE).map((p) => String(p.id)));
-  if (player.id != null && topIds.has(String(player.id))) return true;
-  const rank = player.id != null && teamCtx && teamCtx.rankById
-    ? teamCtx.rankById[String(player.id)]
-    : null;
-  if (rank != null && rank <= TOP_USAGE_TEAMMATE) return true;
-  // A named injury-report teammate with no usage/role row cannot be proven
-  // to be a bench body. Cap rather than print TAKE on missing role data.
-  return roleUnknown(player);
+  if (isOutOfRotation(player)) return false;
+  if (roleEvidenceUnknown(player)) return false;
+  if (isEstimatedStarter(player)) return true;
+  const recent = recentMpgOf(player);
+  if (recent != null && recent >= MEANINGFUL_L10_MPG) return true;
+  const rank = rotationUsageRank(player, teamCtx);
+  return rank != null && rank <= TOP_USAGE_TEAMMATE;
 }
 
 function snapshotTeammates(snapshot, teamAbbr, selfId) {
@@ -106,16 +139,28 @@ function mergeTeammate(base, extra) {
     pos: extra.pos || (base && base.pos) || null,
     usgPct: extra.usgPct != null ? extra.usgPct : (base && base.usgPct),
     mpg: extra.mpg != null ? extra.mpg : (base && base.mpg),
+    minL10: extra.minL10 != null ? extra.minL10 : (base && base.minL10),
+    seasonMpg: extra.seasonMpg != null ? extra.seasonMpg : (base && base.seasonMpg),
     gsRatio: extra.gsRatio != null ? extra.gsRatio : (base && base.gsRatio),
+    games: extra.games != null ? extra.games : (base && base.games),
     estimatedRole: extra.estimatedRole || (base && base.estimatedRole) || null,
     confirmedStarter: extra.confirmedStarter != null ? extra.confirmedStarter : (base && base.confirmedStarter),
   };
 }
 
-export function unresolvedScratchTeammates(row, teamCtx, snapshot = null) {
-  if (!row) return [];
+export function teamOfRow(row, snapshot = null) {
+  if (!row) return null;
+  const direct = normalizeNbaTeam(row.team || row.currentTeam);
+  if (direct) return direct;
+  const snap = snapshot && row.playerId != null && snapshot.byPlayerId
+    ? snapshot.byPlayerId[String(row.playerId)]
+    : null;
+  return snap ? normalizeNbaTeam(snap.team) : null;
+}
+
+function collectUnresolved(row, teamCtx, snapshot = null) {
   const selfId = row.playerId != null ? String(row.playerId) : null;
-  const team = normalizeNbaTeam(row.team || row.currentTeam) || row.team || row.currentTeam;
+  const team = teamOfRow(row, snapshot);
   const byId = new Map();
 
   for (const p of (teamCtx && teamCtx.roster) || []) {
@@ -127,18 +172,28 @@ export function unresolvedScratchTeammates(row, teamCtx, snapshot = null) {
     byId.set(id, mergeTeammate(byId.get(id), p));
   }
 
-  const out = [];
+  const qualifying = [];
+  const unknown = [];
   for (const p of byId.values()) {
     if (!isUnresolvedScratchStatus(statusOfPlayer(p))) continue;
-    if (!isQualifyingScratchTeammate(p, teamCtx)) continue;
-    out.push({
+    const entry = {
       id: p.id || null,
       name: p.name || null,
       status: statusOfPlayer(p),
       pos: p.pos || null,
-    });
+      mpg: recentMpgOf(p),
+      usgPct: num(p.usgPct),
+      gsRatio: num(p.gsRatio),
+    };
+    if (isQualifyingScratchTeammate(p, teamCtx)) qualifying.push(entry);
+    else if (roleEvidenceUnknown(p)) unknown.push(entry);
   }
-  return out;
+  return { qualifying, unknown };
+}
+
+export function unresolvedScratchTeammates(row, teamCtx, snapshot = null) {
+  if (!row) return [];
+  return collectUnresolved(row, teamCtx, snapshot).qualifying;
 }
 
 export function evaluateScratchRisk(row, teamCtx, snapshot = null) {
@@ -147,13 +202,17 @@ export function evaluateScratchRisk(row, teamCtx, snapshot = null) {
     reason: null,
     self: null,
     teammates: [],
+    unknownRole: [],
   };
   if (!row) return empty;
 
   const selfStatus = selfStatusOf(row);
   const selfCap = isSelfScratchStatus(selfStatus);
-  const teammates = unresolvedScratchTeammates(row, teamCtx, snapshot);
-  if (!selfCap && !teammates.length) return empty;
+  const collected = collectUnresolved(row, teamCtx, snapshot);
+  const teammates = collected.qualifying;
+  if (!selfCap && !teammates.length) {
+    return { ...empty, unknownRole: collected.unknown };
+  }
 
   const bits = [];
   if (selfCap) bits.push('player ' + String(selfStatus));
@@ -169,35 +228,50 @@ export function evaluateScratchRisk(row, teamCtx, snapshot = null) {
     reason: 'Scratch risk: ' + bits.join(' · ') + ' — held at LEAN until the status is Active or Out',
     self: selfCap ? { status: selfStatus } : null,
     teammates,
+    unknownRole: collected.unknown,
   };
+}
+
+function wouldBeTake(row) {
+  const verdict = String(row && row.verdict || '').toUpperCase();
+  return verdict === 'TAKE' || !!(row && row.nuke);
 }
 
 export function applyScratchRiskCapToRow(row, teamCtx, snapshot = null) {
   if (!row) return row;
   const risk = evaluateScratchRisk(row, teamCtx, snapshot);
+  const relevant = wouldBeTake(row);
+  const team = teamOfRow(row, snapshot);
   const next = {
     ...row,
+    team: team || row.team || null,
     scratchRiskCap: {
       cap: !!risk.cap,
+      applied: false,
       reason: risk.reason,
       self: risk.self,
       teammates: risk.teammates,
+      unknownRole: risk.unknownRole || [],
     },
   };
-  if (!risk.cap) return next;
 
-  const tags = [...new Set([...(next.shadowTags || []), SCRATCH_RISK_TAG])];
-  const verdict = String(next.verdict || '').toUpperCase();
-  const capped = {
-    ...next,
-    shadowTags: tags,
-    scratchRiskCap: next.scratchRiskCap,
-  };
-  if (verdict !== 'TAKE' && !next.nuke) return capped;
+  let tags = [...(next.shadowTags || [])].filter((t) => t !== SCRATCH_RISK_TAG && t !== SCRATCH_RISK_UNKNOWN_TAG);
+  if (relevant && risk.unknownRole && risk.unknownRole.length) tags.push(SCRATCH_RISK_UNKNOWN_TAG);
 
+  if (!risk.cap) {
+    return { ...next, shadowTags: tags.length ? tags : next.shadowTags };
+  }
+
+  if (!relevant) {
+    return { ...next, shadowTags: tags.length ? tags : next.shadowTags };
+  }
+
+  tags = [...new Set([...tags, SCRATCH_RISK_TAG])];
   const tier = String(next.tier || '').toUpperCase();
   return {
-    ...capped,
+    ...next,
+    shadowTags: tags,
+    scratchRiskCap: { ...next.scratchRiskCap, applied: true },
     verdict: 'LEAN',
     isBet: false,
     nuke: false,
@@ -210,8 +284,8 @@ export function applyScratchRiskCapToRow(row, teamCtx, snapshot = null) {
 export function applyScratchRiskCap(rows, teamsByAbbr, snapshot = null) {
   return (rows || []).map((row) => {
     if (!row) return row;
-    const team = normalizeNbaTeam(row.team || row.currentTeam);
-    const ctx = team && teamsByAbbr ? teamsByAbbr[team] : null;
+    const team = teamOfRow(row, snapshot);
+    const ctx = team && teamsByAbbr ? getByNbaTeam(teamsByAbbr, team) : null;
     return applyScratchRiskCapToRow(row, ctx, snapshot);
   });
 }
@@ -222,5 +296,7 @@ export default {
   evaluateScratchRisk,
   isUnresolvedScratchStatus,
   isSelfScratchStatus,
+  isQualifyingScratchTeammate,
   SCRATCH_RISK_TAG,
+  SCRATCH_RISK_UNKNOWN_TAG,
 };
