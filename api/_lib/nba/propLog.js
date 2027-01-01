@@ -47,6 +47,7 @@ import {
   tipAtForGame,
   gameForPick,
 } from './tipFreeze.js';
+import { normalizeNbaTeam } from './teamAbbr.js';
 
 const BASE = process.env.SUPABASE_URL || null;
 const KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || null;
@@ -306,6 +307,8 @@ export function analysisContextOf(p) {
     dataQualityReason: asText(p.dataQualityReason),
     suspiciousEdge: p.suspiciousEdge || null,
     matchup: p.matchup || null,
+    team: normalizeNbaTeam(p.team || p.currentTeam) || p.team || p.currentTeam || null,
+    opponent: normalizeNbaTeam(p.opponent) || p.opponent || null,
     recentForm: p.recentForm || null,
     role: {
       pregame: (() => { try { return rolePregameOf(p); } catch (_) { return null; } })(),
@@ -431,6 +434,8 @@ export function slateLogPicks(rows, date) {
   return (rows || []).filter((c) => c && c.market && c.side && c.line != null).map((c) => ({
     pickId: `${date}|${c.playerId != null ? c.playerId : nk(c.player)}|${c.market}|${c.engineSide || c.side}`,
     date, gameId: c.gameId || null, player: c.player, playerId: c.playerId,
+    team: normalizeNbaTeam(c.team || c.currentTeam) || c.team || c.currentTeam || null,
+    opponent: normalizeNbaTeam(c.opponent) || c.opponent || null,
     market: c.market, side: c.side, line: c.line, projection: c.projection,
     tier: c.tier, regime: c.regime, signalsFired: (c.signalsFired && c.signalsFired.length) ? c.signalsFired : deriveSignals(c),
     engineVersion: 'nba-v4',

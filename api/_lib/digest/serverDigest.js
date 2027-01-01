@@ -25,6 +25,7 @@
 
 import { FREE_TEASER } from '../access-config.js';
 import { filterPublishedPlays, nflPublishedSignalsEnabled } from './publishedSports.js';
+import { normalizeNbaTeam } from '../nba/teamAbbr.js';
 
 const MAX_PLAYS = 8;
 const BANNED = /\b(guarantee[sd]?|locks?)\b/i;
@@ -129,7 +130,7 @@ export function nbaPlaysFromAnalysis(out) {
     const play = {
       sport: 'NBA',
       market: NBA_MARKET_LABEL[marketKey] || c.market || 'Prop',
-      matchup: [c.player, c.opponent ? `vs ${c.opponent}` : (c.team ? `(${c.team})` : '')].filter(Boolean).join(' '),
+      matchup: [c.player, c.opponent ? `vs ${normalizeNbaTeam(c.opponent) || c.opponent}` : (c.team ? `(${normalizeNbaTeam(c.team) || c.team})` : '')].filter(Boolean).join(' '),
       lean: `${side} ${c.line}`.trim(),
       tier: tier === 'PASS' ? '' : tier,
       confidence: live,

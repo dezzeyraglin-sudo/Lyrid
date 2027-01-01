@@ -5,6 +5,7 @@
 // OAuth 1.0a request signing (node crypto, no extra dependencies).
 // -----------------------------------------------------------------------------
 import crypto from 'node:crypto';
+import { normalizeNbaTeam } from '../nba/teamAbbr.js';
 
 export const MARKET_LABEL = {
   points: 'PTS', rebounds: 'REB', assists: 'AST', pra: 'PRA',
@@ -75,7 +76,7 @@ export function selectFromVerdictBoard(board) {
     const k = playerKey(t);
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push({ player: String(t.player).trim(), playerId: t.playerId, market: String(t.market).toLowerCase(), side, line: num(t.line) });
+    out.push({ player: String(t.player).trim(), playerId: t.playerId, market: String(t.market).toLowerCase(), side, line: num(t.line), team: normalizeNbaTeam(t.team) || t.team || null, opponent: normalizeNbaTeam(t.opponent) || t.opponent || null });
     if (out.length >= 3) break;
   }
   return out;
@@ -103,7 +104,8 @@ export function selectFromPropLog(rows) {
     const k = playerKey(r);
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push({ player: String(r.player).trim(), playerId: r.player_id, market: String(r.market).toLowerCase(), side: normalizeSide(r.side), line: num(r.line) });
+    const ctx = r.analysis_context || r.analysisContext || {};
+    out.push({ player: String(r.player).trim(), playerId: r.player_id, market: String(r.market).toLowerCase(), side: normalizeSide(r.side), line: num(r.line), team: normalizeNbaTeam(ctx.team || r.team) || ctx.team || r.team || null, opponent: normalizeNbaTeam(ctx.opponent || r.opponent) || ctx.opponent || r.opponent || null });
     if (out.length >= 3) break;
   }
   return out;

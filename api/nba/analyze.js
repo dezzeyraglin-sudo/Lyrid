@@ -26,7 +26,7 @@ import { buildCalibration, gradeTier } from '../_lib/nba/calibration.js';
 import { tagRegime } from '../_lib/nba/regime.js';
 import { withVerdicts, buildVerdictBoard } from '../_lib/nba/propVerdict.js';
 import { buildPlayerCardInfo, hitRatesForLine } from '../_lib/nba/playerCardInfo.js';
-import { normalizeNbaTeam, sameNbaTeam, getByNbaTeam } from '../_lib/nba/teamAbbr.js';
+import { normalizeNbaTeam, sameNbaTeam, getByNbaTeam, canonicalizeNbaMatchup, dedupeNbaPropRows } from '../_lib/nba/teamAbbr.js';
 import { chicagoDateISO } from '../_lib/nba/chicagoDate.js';
 import { applyAccuracyGuards, dedupeBestPerPlayer } from '../_lib/nba/accuracyGuards.js';
 import { buildNbaFunnelTeam, detectNbaUsageFunnel, attachNbaUsageFunnel, ratesFromGameLog } from '../_lib/nba/usageFunnel.js';
@@ -62,9 +62,13 @@ function yyyymmdd(iso) { return iso.replace(/-/g, ''); }
 function gamesByTeam(schedule) {
   const idx = {};
   for (const g of schedule || []) {
-    const homeSpread = g.favAbbr === g.home.abbr ? g.spread : (g.favAbbr === g.away.abbr ? -g.spread : null);
-    idx[normalizeNbaTeam(g.home.abbr)] = { opponent: g.away.abbr, gameId: g.eventId, date: g.date, status: g.status || null, isHome: true, spread: homeSpread, total: g.total ?? null };
-    idx[normalizeNbaTeam(g.away.abbr)] = { opponent: g.home.abbr, gameId: g.eventId, date: g.date, status: g.status || null, isHome: false, spread: homeSpread == null ? null : -homeSpread, total: g.total ?? null };
+    const home = normalizeNbaTeam(g.home && g.home.abbr);
+    const away = normalizeNbaTeam(g.away && g.away.abbr);
+    const fav = normalizeNbaTeam(g.favAbbr);
+    const homeSpread = fav && home && fav === home ? g.spread : (fav && away && fav === away ? -g.spread : null);
+    const base = { gameId: g.eventId, date: g.date, status: g.status || null, total: g.total ?? null, home, away };
+    idx[home] = { ...base, opponent: away, isHome: true, spread: homeSpread };
+    idx[away] = { ...base, opponent: home, isHome: false, spread: homeSpread == null ? null : -homeSpread };
   }
   return idx;
 }
@@ -198,7 +202,10 @@ export function buildPlayerCards(rows) {
   for (const r of rows || []) {
     const key = String(r.playerId || r.player);
     if (!byKey[key]) byKey[key] = {
-      playerId: r.playerId, player: r.player, team: r.team, opponent: r.opponent,
+      playerId: r.playerId, player: r.player,
+      team: normalizeNbaTeam(r.team) || r.team, opponent: normalizeNbaTeam(r.opponent) || r.opponent,
+      home: normalizeNbaTeam(r.home) || r.home || null, away: normalizeNbaTeam(r.away) || r.away || null,
+      isHome: r.isHome != null ? r.isHome : (r.cardInfo && r.cardInfo.isHome != null ? r.cardInfo.isHome : null),
       gameId: r.gameId, date: r.date, archetype: r.archetype || null, recentForm: r.recentForm || null,
       matchup: r.matchup || null, oppAdj: r.oppAdj || null, regime: r.regime || null,
       cardInfo: r.cardInfo || null,
@@ -258,6 +265,7 @@ export function buildPlayerCards(rows) {
   }
   const cards = Object.values(byKey);
   for (const c of cards) {
+    c.props = dedupeNbaPropRows(c.props);
     c.props.sort((a, b) => (b.edge || 0) - (a.edge || 0));
     c.topEdge = c.props.length ? (c.props[0].edge || 0) : 0;
     c.bets = c.props.filter((p) => p.isBet).length;
@@ -334,8 +342,8 @@ export async function analyzeSlate(io) {
   const unresolved = [];
   for (const pl of players) {
     const roster = resolveRoster(pl, rosterIndex);
-    const teamEspn = roster?.team || ppTeamToEspn(pl.team) || null;
-    const game = teamEspn ? byTeam[normalizeNbaTeam(teamEspn)] || null : null;
+    const teamEspn = normalizeNbaTeam(roster?.team || ppTeamToEspn(pl.team) || null);
+    const game = teamEspn ? byTeam[teamEspn] || null : null;
     if (!game) {
       unresolved.push({ player: pl.player, team: pl.team, reason: roster ? 'team not on slate' : 'no roster match' });
       continue;
@@ -365,7 +373,11 @@ export async function analyzeSlate(io) {
 
     m.gameId = game.gameId; m.date = date; m.tipoff = game.date || null; m.gameStatus = game.status || null;
     m.spread = game.spread ?? null;
-    m.opponent = game.opponent || m.opponent || null;
+    m.currentTeam = teamEspn || normalizeNbaTeam(m.currentTeam) || m.currentTeam || null;
+    m.opponent = normalizeNbaTeam(game.opponent || m.opponent) || game.opponent || m.opponent || null;
+    m.home = game.home || null;
+    m.away = game.away || null;
+    m.isHome = game.isHome;
     if (mm.ok) { m.projMinutes = mm.projMinutes; m.minutesCV = mm.cv; m.minutes = { flags: mm.flags }; }
     else m._minutesFail = mm.reason || mm.error || 'minutes ok:false'; // probe
     // Shadow-funnel rates only. Live minutes / projections stay on the model above.
@@ -496,7 +508,10 @@ export async function analyzeSlate(io) {
       rolePregame: m.rolePregame || null,
       minutesShadow: m.minutesShadow || null,
       spread: m.spread ?? null,
-      team: m.currentTeam || null,
+      team: normalizeNbaTeam(m.currentTeam) || m.currentTeam || null,
+      home: m.home || null,
+      away: m.away || null,
+      isHome: m.isHome,
       usgPct: m.usgPct ?? (m.drivers && m.drivers.usgPct) ?? null,
       seasonMpg: m.seasonMpg ?? null,
     };
@@ -513,7 +528,11 @@ export async function analyzeSlate(io) {
     const base = meta ? {
       ...c, teammatesOut: meta.teammatesOut, pos: meta.pos, archetype: meta.archetype, shotZone: meta.shotZone,
       recentForm: meta.recentForm, oppAdj: meta.oppAdj, matchup: meta.matchup, cardInfo: meta.cardInfo,
-      team: c.team || meta.team || null,
+      team: normalizeNbaTeam(c.team || meta.team) || c.team || meta.team || null,
+      opponent: normalizeNbaTeam(c.opponent) || c.opponent || null,
+      home: c.home || meta.home || null,
+      away: c.away || meta.away || null,
+      isHome: c.isHome != null ? c.isHome : (meta.isHome != null ? meta.isHome : null),
       usgPct: c.usgPct ?? meta.usgPct ?? null,
       seasonMpg: c.seasonMpg ?? meta.seasonMpg ?? null,
       injuryStatus: c.injuryStatus || meta.injuryStatus || null,
@@ -525,7 +544,7 @@ export async function analyzeSlate(io) {
       rolePregame: c.rolePregame || meta.rolePregame || null,
       minutesShadow: c.minutesShadow || meta.minutesShadow || null,
       spread: c.spread ?? meta.spread ?? null,
-    } : { ...c };
+    } : canonicalizeNbaMatchup({ ...c });
     return {
       ...base,
       regime,
@@ -760,12 +779,20 @@ export async function analyzeSlate(io) {
   // cardInfo lives on playerCards only — drop the per-row copies (~3x duplication)
   for (const r of slateOut) delete r.cardInfo;
   for (const r of candOut) delete r.cardInfo;
+  const games = (schedule || []).map((g) => ({
+    gameId: g.eventId != null ? String(g.eventId) : null,
+    date: g.date || null,
+    status: g.status || null,
+    home: normalizeNbaTeam(g.home && g.home.abbr) || (g.home && g.home.abbr) || null,
+    away: normalizeNbaTeam(g.away && g.away.abbr) || (g.away && g.away.abbr) || null,
+  }));
   return {
     date,
     count: candidates.length,
     candidates: candOut,
     players: slateOut,
     playerCards,
+    games,
     keyReads,
     verdictBoard,
     gameTotals: projectSlateTotals(schedule, { bbrefTeams, injuryIdx, rosterIndex, bbrefAdv }, CONFIGS.NBA),

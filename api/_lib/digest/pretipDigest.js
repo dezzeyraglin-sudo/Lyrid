@@ -14,6 +14,7 @@ import {
   tipAtForGame,
 } from '../nba/tipFreeze.js';
 import { isDigestInjuryBlocked, isPublishedDigestPlay } from './serverDigest.js';
+import { normalizeNbaTeam, sameNbaTeam } from '../nba/teamAbbr.js';
 
 export const DIGEST_MAX_PLAYS = 8;
 
@@ -48,16 +49,16 @@ export function logRowHasStarted(row, schedule, now = new Date()) {
 
 export function opponentForLogRow(row, schedule) {
   const ctx = row && (row.analysis_context || row.analysisContext) || {};
-  if (ctx.opponent) return String(ctx.opponent).toUpperCase();
+  if (ctx.opponent) return normalizeNbaTeam(ctx.opponent) || String(ctx.opponent).toUpperCase();
   const fromMatchup = opponentFromMatchup(ctx.matchup);
-  if (fromMatchup) return fromMatchup;
+  if (fromMatchup) return normalizeNbaTeam(fromMatchup) || fromMatchup;
   const game = logRowGame(row, schedule);
   if (!game) return null;
-  const home = String(game.home && game.home.abbr || '').toUpperCase();
-  const away = String(game.away && game.away.abbr || '').toUpperCase();
-  const team = String(ctx.team || row.team || '').toUpperCase();
-  if (team && home && team === home) return away || null;
-  if (team && away && team === away) return home || null;
+  const home = normalizeNbaTeam(game.home && game.home.abbr) || String(game.home && game.home.abbr || '').toUpperCase();
+  const away = normalizeNbaTeam(game.away && game.away.abbr) || String(game.away && game.away.abbr || '').toUpperCase();
+  const team = normalizeNbaTeam(ctx.team || row.team) || String(ctx.team || row.team || '').toUpperCase();
+  if (team && home && sameNbaTeam(team, home)) return away || null;
+  if (team && away && sameNbaTeam(team, away)) return home || null;
   return null;
 }
 

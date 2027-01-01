@@ -520,7 +520,9 @@ function teamName(t) {
 }
 
 function matchupText(g) {
-  return ((g.away && g.away.abbr) || teamName(g.away)) + ' @ ' + ((g.home && g.home.abbr) || teamName(g.home));
+  const away = (g.away && (g.away.abbr || g.away.name)) || teamName(g.away);
+  const home = (g.home && (g.home.abbr || g.home.name)) || teamName(g.home);
+  return away + ' @ ' + home;
 }
 
 function gameWhen(g) {

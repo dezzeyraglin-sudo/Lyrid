@@ -5,6 +5,7 @@
 // lines must not rewrite verdict, projection, latest_line, or superseded.
 
 import { fetchSchedule } from './espnClient.js';
+import { normalizeNbaTeam, sameNbaTeam } from './teamAbbr.js';
 
 export const _test = { fetchSchedule: null, now: null };
 
@@ -110,12 +111,11 @@ export function opponentFromMatchup(matchup) {
 export function gameForDigestPlay(play, schedule) {
   const opp = opponentFromMatchup(play && play.matchup);
   if (!opp) return null;
-  const want = opp === 'GSW' ? 'GS' : opp === 'NOP' ? 'NO' : opp === 'NYK' ? 'NY'
-    : opp === 'SAS' ? 'SA' : opp === 'UTA' ? 'UTAH' : opp === 'WAS' ? 'WSH' : opp;
+  const want = normalizeNbaTeam(opp);
   for (const g of schedule || []) {
-    const home = String(g?.home?.abbr || '').toUpperCase();
-    const away = String(g?.away?.abbr || '').toUpperCase();
-    if (home === want || away === want || home === opp || away === opp) return g;
+    const home = g?.home?.abbr || g?.home;
+    const away = g?.away?.abbr || g?.away;
+    if (sameNbaTeam(home, want) || sameNbaTeam(away, want) || sameNbaTeam(home, opp) || sameNbaTeam(away, opp)) return g;
   }
   return null;
 }

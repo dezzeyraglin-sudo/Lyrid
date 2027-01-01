@@ -5,6 +5,8 @@
 // URL + key via env. Standard lines only: demon/goblin are flagged alt-only and
 // must NOT be bet — same rule the app enforces on lineStatus.
 
+import { normalizeNbaTeam } from './teamAbbr.js';
+
 const DEFAULTS = {
   apiBase: process.env.PP_PARTNER_BASE || 'https://partner-api.prizepicks.com',
   apiKey: process.env.PP_PARTNER_KEY || null,
@@ -57,7 +59,7 @@ export function parseProjections(payload) {
       players[inc.id] = {
         id: inc.id,
         name: inc.attributes?.name ?? null,
-        team: inc.attributes?.team ?? inc.attributes?.team_name ?? null,
+        team: normalizeNbaTeam(inc.attributes?.team ?? inc.attributes?.team_name) || (inc.attributes?.team ?? inc.attributes?.team_name ?? null),
       };
     }
   }
