@@ -145,6 +145,7 @@ export function buildVerdictBoard(rows) {
     date: r.date, market: r.market, marketLabel: MKT[r.market] || String(r.market || '').toUpperCase(),
     line: r.line, projection: r.projection, side: r.side, edge: r.edge, tier: r.tier,
     teammatesOut: r.teammatesOut || [], teammateOutRisk: !!r.teammateOutRisk,
+    scratchRiskCap: r.scratchRiskCap || null,
     extremeEdgeWarning: !!r.extremeEdgeWarning,
     verdict: r.verdict, verdictSide: r.verdictSide, verdictReason: r.verdictReason,
     nuke: !!r.nuke, maxeyRule: r.maxeyRule || null,

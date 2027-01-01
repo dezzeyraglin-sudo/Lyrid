@@ -209,6 +209,7 @@ export function deriveSignals(p) {
     const detector = detectorOf(p);
     if (detector && detector.funnelActive && !preset.includes('usage_funnel')) preset.push('usage_funnel');
     if (p.maxeyRule && p.maxeyRule.block && !preset.includes('maxey_rule')) preset.push('maxey_rule');
+    if (p.scratchRiskCap && p.scratchRiskCap.cap && !preset.includes('scratch_risk_cap')) preset.push('scratch_risk_cap');
     if (p.nuke && !preset.includes('nuke')) preset.push('nuke');
     return [...new Set(preset)];
   }
@@ -230,6 +231,7 @@ export function deriveSignals(p) {
   if (p.listedDoubtful || /^doubtful$/i.test(String(p.injuryStatus || ''))) tags.push('listed_doubtful');
   if (p.teammateOutRisk) tags.push('teammate_out_under_guard');
   if (p.maxeyRule && p.maxeyRule.block) tags.push('maxey_rule');
+  if (p.scratchRiskCap && p.scratchRiskCap.cap) tags.push('scratch_risk_cap');
   if (p.nuke) tags.push('nuke');
   if (p.extremeEdgeWarning) tags.push('extreme_edge');
   if (p.dataQualityFlag || (p.suspiciousEdge && p.suspiciousEdge.flagged)) tags.push('suspicious_edge');
@@ -325,6 +327,7 @@ export function analysisContextOf(p) {
     nuke: p.nuke != null ? !!p.nuke : null,
     nukeBlock: p.nukeBlock || null,
     maxeyRule: p.maxeyRule || null,
+    scratchRiskCap: p.scratchRiskCap || null,
   };
   return ctx;
 }
@@ -402,6 +405,9 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     }
     if (p.maxeyRule && p.maxeyRule.block && !(row.shadow_tags || []).includes('maxey_rule')) {
       row.shadow_tags = [...(row.shadow_tags || []), 'maxey_rule'];
+    }
+    if (p.scratchRiskCap && p.scratchRiskCap.cap && !(row.shadow_tags || []).includes('scratch_risk_cap')) {
+      row.shadow_tags = [...(row.shadow_tags || []), 'scratch_risk_cap'];
     }
     if ((p.minutesShadow || p.shadowMinutes) && !(row.shadow_tags || []).includes('minutes_shadow')) {
       row.shadow_tags = [...(row.shadow_tags || []), 'minutes_shadow'];
@@ -487,6 +493,7 @@ export function slateLogPicks(rows, date) {
     nuke: c.nuke != null ? !!c.nuke : null,
     nukeBlock: c.nukeBlock || null,
     maxeyRule: c.maxeyRule || null,
+    scratchRiskCap: c.scratchRiskCap || null,
     openingLine: c.openingLine ?? null,
     confirmedStarter: c.confirmedStarter != null ? c.confirmedStarter : null,
     confirmedSource: c.confirmedSource || null,

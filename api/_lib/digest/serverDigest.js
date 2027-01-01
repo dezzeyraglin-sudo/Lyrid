@@ -46,6 +46,7 @@ export function isDigestInjuryBlocked(c) {
 
 export function isPublishedNbaTake(c) {
   if (!c || c.isBet !== true || isAvoidCandidate(c) || isDigestInjuryBlocked(c)) return false;
+  if (c.scratchRiskCap && c.scratchRiskCap.cap) return false;
   const verdict = String(c.verdict || '').trim().toUpperCase();
   if (verdict && verdict !== 'TAKE') return false;
   const tier = String(c.engineTier || c.tier || '').trim().toUpperCase();
