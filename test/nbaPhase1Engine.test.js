@@ -210,6 +210,7 @@ await test('live board default is uncalibrated variant a and analyze.js still us
   assert.match(src, /applyMaxeyRule/);
   assert.match(src, /applyNukeTier/);
   assert.match(src, /applyFunnelPromotions/);
+  assert.match(src, /applyScratchRiskCap/);
   assert.match(src, /teammatesOut: teammatesOutFor/);
   assert.match(src, /injurySnapshot/);
   const rescan = fs.readFileSync(path.join(__dirname, '../api/cron/nba-rescan.js'), 'utf8');

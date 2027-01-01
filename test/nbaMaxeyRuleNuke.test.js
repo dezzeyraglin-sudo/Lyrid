@@ -309,6 +309,7 @@ await test('analyze and rescan still share the live board path', () => {
   assert.match(src, /applyFunnelPromotions/);
   assert.match(src, /applyMaxeyRule/);
   assert.match(src, /applyNukeTier/);
+  assert.match(src, /applyScratchRiskCap/);
   const rescan = fs.readFileSync(path.join(__dirname, '../api/cron/nba-rescan.js'), 'utf8');
   assert.match(rescan, /buildServerDigest/);
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');

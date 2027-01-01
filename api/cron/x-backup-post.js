@@ -139,7 +139,7 @@ export async function loadPicks(date, supabase, deps = {}) {
   }
   if (!supabase) return { picks: [], source: 'none' };
   const { data, error } = await supabase.from('nba_prop_log')
-    .select('player,player_id,market,side,line,projection,logged_at').eq('date', date).limit(2000);
+    .select('player,player_id,market,side,line,projection,logged_at,verdict,shadow_tags,analysis_context').eq('date', date).limit(2000);
   if (error) {
     log('prop_log_read_error', { date, error: error.message });
     return { picks: [], source: 'none' };

@@ -69,6 +69,7 @@ export function selectFromVerdictBoard(board) {
   const seen = new Set();
   for (const t of take) {
     if (!t || String(t.verdict || 'TAKE').toUpperCase() !== 'TAKE') continue;
+    if (t.scratchRiskCap && t.scratchRiskCap.cap) continue;
     const side = normalizeSide(t.verdictSide || t.side);
     if (!t.player || !side || num(t.line) == null || !MARKET_LABEL[String(t.market || '').toLowerCase()]) continue;
     const k = playerKey(t);
@@ -85,7 +86,11 @@ export function selectFromVerdictBoard(board) {
 // the relative gap between projection and line, largest first. One per player.
 export function selectFromPropLog(rows) {
   const list = (Array.isArray(rows) ? rows : []).filter(r => r && r.player && normalizeSide(r.side) && num(r.line) != null
-    && MARKET_LABEL[String(r.market || '').toLowerCase()]);
+    && MARKET_LABEL[String(r.market || '').toLowerCase()]
+    && (r.verdict == null || String(r.verdict).toUpperCase() === 'TAKE')
+    && !(r.scratchRiskCap && r.scratchRiskCap.cap)
+    && !(r.analysis_context && r.analysis_context.scratchRiskCap && r.analysis_context.scratchRiskCap.cap)
+    && !(Array.isArray(r.shadow_tags) && r.shadow_tags.includes('scratch_risk_cap')));
   const strength = (r) => {
     const line = num(r.line), proj = num(r.projection);
     if (proj == null || !line) return 0;

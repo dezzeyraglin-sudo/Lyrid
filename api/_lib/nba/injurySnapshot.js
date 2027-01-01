@@ -191,6 +191,7 @@ export async function persistInjurySnapshot(snapshot, { supabaseUrl, supabaseKey
         home: g.home,
         away: g.away,
         unavailable: g.unavailable,
+        uncertain: g.uncertain,
       },
     }));
     if (!rows.length) {

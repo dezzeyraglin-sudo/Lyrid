@@ -48,6 +48,7 @@ import {
 } from '../_lib/nba/funnelPromotion.js';
 import { applyMaxeyRule, buildMaxeyTeams, readRecentAbsences } from '../_lib/nba/maxeyRule.js';
 import { applyNukeTier, buildNukeSegments, readNukeHistory } from '../_lib/nba/nukeTier.js';
+import { applyScratchRiskCap } from '../_lib/nba/scratchRiskCap.js';
 import { fitRollingMedianCalibration, applyLiveMarketCalibration, stampShadowMarketCalibration } from '../_lib/nba/marketCalibration.js';
 import { fitSuspiciousEdgeThresholds, applySuspiciousEdgeCheckToRows } from '../_lib/nba/suspiciousEdge.js';
 import { attachAvoidBoardShadowTagsToRows } from '../_lib/nba/avoidBoardShadow.js';
@@ -738,6 +739,11 @@ export async function analyzeSlate(io) {
   const suspiciousOpts = { demote: NBA_LIVE_MARKET_CALIBRATION };
   slateOut = attachAvoidBoardShadowTagsToRows(applySuspiciousEdgeCheckToRows(slateOut, suspiciousThresholds, suspiciousOpts));
   candOut = attachAvoidBoardShadowTagsToRows(applySuspiciousEdgeCheckToRows(candOut, suspiciousThresholds, suspiciousOpts));
+  // Last live gate: unresolved starter / top-usage scratches cannot stay TAKE,
+  // including after a funnel promotion or a NUKE stamp. Rescans re-run this
+  // path, so a prop cannot flip back to TAKE while the status is still open.
+  slateOut = applyScratchRiskCap(slateOut, maxeyTeams, snapshot);
+  candOut = applyScratchRiskCap(candOut, maxeyTeams, snapshot);
   const verdictBoard = buildVerdictBoard(slateOut);
   // One best market per player on the ranked board lists (playerCards keep every market).
   for (const k of ['nuke', 'take', 'lean']) {
