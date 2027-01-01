@@ -210,7 +210,8 @@ export function deriveSignals(p) {
     const detector = detectorOf(p);
     if (detector && detector.funnelActive && !preset.includes('usage_funnel')) preset.push('usage_funnel');
     if (p.maxeyRule && p.maxeyRule.block && !preset.includes('maxey_rule')) preset.push('maxey_rule');
-    if (p.scratchRiskCap && p.scratchRiskCap.cap && !preset.includes('scratch_risk_cap')) preset.push('scratch_risk_cap');
+    if (p.scratchRiskCap && p.scratchRiskCap.applied && !preset.includes('scratch_risk_cap')) preset.push('scratch_risk_cap');
+    if (p.scratchRiskCap && (p.scratchRiskCap.unknownRole || []).length && String(p.verdict || '').toUpperCase() !== 'TAKE' && !preset.includes('scratch_risk_unknown_role') && (p.shadowTags || []).includes('scratch_risk_unknown_role')) preset.push('scratch_risk_unknown_role');
     if (p.nuke && !preset.includes('nuke')) preset.push('nuke');
     return [...new Set(preset)];
   }
@@ -232,7 +233,8 @@ export function deriveSignals(p) {
   if (p.listedDoubtful || /^doubtful$/i.test(String(p.injuryStatus || ''))) tags.push('listed_doubtful');
   if (p.teammateOutRisk) tags.push('teammate_out_under_guard');
   if (p.maxeyRule && p.maxeyRule.block) tags.push('maxey_rule');
-  if (p.scratchRiskCap && p.scratchRiskCap.cap) tags.push('scratch_risk_cap');
+  if (p.scratchRiskCap && p.scratchRiskCap.applied) tags.push('scratch_risk_cap');
+  if (Array.isArray(p.shadowTags) && p.shadowTags.includes('scratch_risk_unknown_role')) tags.push('scratch_risk_unknown_role');
   if (p.nuke) tags.push('nuke');
   if (p.extremeEdgeWarning) tags.push('extreme_edge');
   if (p.dataQualityFlag || (p.suspiciousEdge && p.suspiciousEdge.flagged)) tags.push('suspicious_edge');
@@ -307,7 +309,7 @@ export function analysisContextOf(p) {
     dataQualityReason: asText(p.dataQualityReason),
     suspiciousEdge: p.suspiciousEdge || null,
     matchup: p.matchup || null,
-    team: normalizeNbaTeam(p.team || p.currentTeam) || p.team || p.currentTeam || null,
+    team: normalizeNbaTeam(p.team || p.currentTeam || (p.matchup && (p.matchup.team || p.matchup.abbr))) || p.team || p.currentTeam || null,
     opponent: normalizeNbaTeam(p.opponent) || p.opponent || null,
     recentForm: p.recentForm || null,
     role: {
@@ -411,8 +413,12 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     if (p.maxeyRule && p.maxeyRule.block && !(row.shadow_tags || []).includes('maxey_rule')) {
       row.shadow_tags = [...(row.shadow_tags || []), 'maxey_rule'];
     }
-    if (p.scratchRiskCap && p.scratchRiskCap.cap && !(row.shadow_tags || []).includes('scratch_risk_cap')) {
+    if (p.scratchRiskCap && p.scratchRiskCap.applied && !(row.shadow_tags || []).includes('scratch_risk_cap')) {
       row.shadow_tags = [...(row.shadow_tags || []), 'scratch_risk_cap'];
+    }
+    if (Array.isArray(p.shadowTags) && p.shadowTags.includes('scratch_risk_unknown_role')
+      && !(row.shadow_tags || []).includes('scratch_risk_unknown_role')) {
+      row.shadow_tags = [...(row.shadow_tags || []), 'scratch_risk_unknown_role'];
     }
     if ((p.minutesShadow || p.shadowMinutes) && !(row.shadow_tags || []).includes('minutes_shadow')) {
       row.shadow_tags = [...(row.shadow_tags || []), 'minutes_shadow'];
@@ -655,6 +661,12 @@ function liveFieldsDiffer(existing, pick) {
   const nextInj = String(injuryStatusOf(pick) || '').trim().toLowerCase();
   if (nextInj && prevInj !== nextInj) return true;
   if (teammatesOutKey(existing.teammates_out) !== teammatesOutKey(teammatesOutOf(pick) || pick.teammatesOut)) return true;
+  const prevTeam = existing.analysis_context && existing.analysis_context.team;
+  const nextTeam = normalizeNbaTeam(pick.team || pick.currentTeam) || pick.team || pick.currentTeam || null;
+  if (nextTeam && !prevTeam) return true;
+  const prevTags = Array.isArray(existing.shadow_tags) ? existing.shadow_tags : [];
+  const nextTags = Array.isArray(pick.shadowTags) ? pick.shadowTags : [];
+  if (prevTags.includes('scratch_risk_cap') !== nextTags.includes('scratch_risk_cap')) return true;
   return materialChangeReasons(existing, pick).length > 0;
 }
 
