@@ -1,0 +1,1064 @@
+{
+  "version": "2027-01-01.perminute.1",
+  "window": {
+    "from": "2026-11-19",
+    "to": "2026-12-31",
+    "oosFrom": "2026-12-17",
+    "historyFrom": "2026-10-21"
+  },
+  "proxies": {
+    "reboundChances": "team+opponent missed FG/FT, minutes share, pace, OREB/DREB; tracking rebound chances unavailable",
+    "potentialAssists": "FGA+AST+TOV per minute and teammates FGM; potential-assist tracking unavailable"
+  },
+  "opening": {
+    "label": "opening",
+    "n": 6022,
+    "games": 107,
+    "perMinute": {
+      "n": 6022,
+      "mae": 4.815,
+      "medianBias": 0.35
+    },
+    "line": {
+      "n": 6022,
+      "mae": 4.539,
+      "medianBias": 0.5
+    },
+    "lyrid": {
+      "n": 6022,
+      "mae": 5.008,
+      "medianBias": 1.3
+    },
+    "shadowMinutes": {
+      "n": 6022,
+      "mae": 4.74,
+      "medianBias": 0.32
+    },
+    "last10": {
+      "n": 6022,
+      "mae": 4.841,
+      "medianBias": -0.25
+    },
+    "perMinuteMinusLineMae": {
+      "diff": 0.276,
+      "lo": 0.168,
+      "hi": 0.389,
+      "draws": 400,
+      "games": 107,
+      "a": {
+        "rate": 4.815,
+        "n": 6022
+      },
+      "b": {
+        "rate": 4.539,
+        "n": 6022
+      }
+    },
+    "byMarket": {
+      "assists": {
+        "n": 428,
+        "games": 88,
+        "perMinute": {
+          "n": 428,
+          "mae": 1.846,
+          "medianBias": 0.255
+        },
+        "line": {
+          "n": 428,
+          "mae": 1.727,
+          "medianBias": 0
+        },
+        "lyrid": {
+          "n": 428,
+          "mae": 1.895,
+          "medianBias": 0.5
+        },
+        "shadowMinutes": {
+          "n": 428,
+          "mae": 1.819,
+          "medianBias": 0.205
+        },
+        "last10": {
+          "n": 428,
+          "mae": 1.827,
+          "medianBias": 0
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.119,
+          "lo": 0.05,
+          "hi": 0.19,
+          "draws": 400,
+          "games": 88,
+          "a": {
+            "rate": 1.846,
+            "n": 428
+          },
+          "b": {
+            "rate": 1.727,
+            "n": 428
+          }
+        }
+      },
+      "points": {
+        "n": 1008,
+        "games": 88,
+        "perMinute": {
+          "n": 1008,
+          "mae": 5.097,
+          "medianBias": 0.365
+        },
+        "line": {
+          "n": 1008,
+          "mae": 4.901,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 1008,
+          "mae": 5.309,
+          "medianBias": 1.5
+        },
+        "shadowMinutes": {
+          "n": 1008,
+          "mae": 5.054,
+          "medianBias": 0.325
+        },
+        "last10": {
+          "n": 1008,
+          "mae": 5.21,
+          "medianBias": -0.5
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.196,
+          "lo": 0.079,
+          "hi": 0.315,
+          "draws": 400,
+          "games": 88,
+          "a": {
+            "rate": 5.097,
+            "n": 1008
+          },
+          "b": {
+            "rate": 4.901,
+            "n": 1008
+          }
+        }
+      },
+      "pra": {
+        "n": 1029,
+        "games": 99,
+        "perMinute": {
+          "n": 1029,
+          "mae": 6.85,
+          "medianBias": 0.42
+        },
+        "line": {
+          "n": 1029,
+          "mae": 6.334,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 1029,
+          "mae": 7.076,
+          "medianBias": 2.5
+        },
+        "shadowMinutes": {
+          "n": 1029,
+          "mae": 6.674,
+          "medianBias": 0.51
+        },
+        "last10": {
+          "n": 1029,
+          "mae": 6.812,
+          "medianBias": -0.5
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.516,
+          "lo": 0.304,
+          "hi": 0.731,
+          "draws": 400,
+          "games": 99,
+          "a": {
+            "rate": 6.85,
+            "n": 1029
+          },
+          "b": {
+            "rate": 6.334,
+            "n": 1029
+          }
+        }
+      },
+      "pts_asts": {
+        "n": 932,
+        "games": 101,
+        "perMinute": {
+          "n": 932,
+          "mae": 5.977,
+          "medianBias": -0.125
+        },
+        "line": {
+          "n": 932,
+          "mae": 5.666,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 932,
+          "mae": 6.196,
+          "medianBias": 1.8
+        },
+        "shadowMinutes": {
+          "n": 932,
+          "mae": 5.883,
+          "medianBias": 0.27
+        },
+        "last10": {
+          "n": 932,
+          "mae": 6.041,
+          "medianBias": -0.5
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.311,
+          "lo": 0.135,
+          "hi": 0.472,
+          "draws": 400,
+          "games": 101,
+          "a": {
+            "rate": 5.977,
+            "n": 932
+          },
+          "b": {
+            "rate": 5.666,
+            "n": 932
+          }
+        }
+      },
+      "pts_rebs": {
+        "n": 1035,
+        "games": 100,
+        "perMinute": {
+          "n": 1035,
+          "mae": 6.265,
+          "medianBias": 0.42
+        },
+        "line": {
+          "n": 1035,
+          "mae": 5.892,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 1035,
+          "mae": 6.504,
+          "medianBias": 2.2
+        },
+        "shadowMinutes": {
+          "n": 1035,
+          "mae": 6.163,
+          "medianBias": 0.39
+        },
+        "last10": {
+          "n": 1035,
+          "mae": 6.284,
+          "medianBias": -0.5
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.373,
+          "lo": 0.205,
+          "hi": 0.525,
+          "draws": 400,
+          "games": 100,
+          "a": {
+            "rate": 6.265,
+            "n": 1035
+          },
+          "b": {
+            "rate": 5.892,
+            "n": 1035
+          }
+        }
+      },
+      "rebounds": {
+        "n": 762,
+        "games": 91,
+        "perMinute": {
+          "n": 762,
+          "mae": 2.062,
+          "medianBias": 0.5
+        },
+        "line": {
+          "n": 762,
+          "mae": 1.958,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 762,
+          "mae": 2.215,
+          "medianBias": 0.9
+        },
+        "shadowMinutes": {
+          "n": 762,
+          "mae": 2.047,
+          "medianBias": 0.3
+        },
+        "last10": {
+          "n": 762,
+          "mae": 2.046,
+          "medianBias": 0
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.104,
+          "lo": 0.042,
+          "hi": 0.17,
+          "draws": 400,
+          "games": 91,
+          "a": {
+            "rate": 2.062,
+            "n": 762
+          },
+          "b": {
+            "rate": 1.958,
+            "n": 762
+          }
+        }
+      },
+      "rebs_asts": {
+        "n": 828,
+        "games": 90,
+        "perMinute": {
+          "n": 828,
+          "mae": 2.889,
+          "medianBias": 0.365
+        },
+        "line": {
+          "n": 828,
+          "mae": 2.733,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 828,
+          "mae": 3.048,
+          "medianBias": 1.1
+        },
+        "shadowMinutes": {
+          "n": 828,
+          "mae": 2.877,
+          "medianBias": 0.275
+        },
+        "last10": {
+          "n": 828,
+          "mae": 2.921,
+          "medianBias": 0
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.156,
+          "lo": 0.07,
+          "hi": 0.226,
+          "draws": 400,
+          "games": 90,
+          "a": {
+            "rate": 2.889,
+            "n": 828
+          },
+          "b": {
+            "rate": 2.733,
+            "n": 828
+          }
+        }
+      }
+    },
+    "selection": {
+      "p55": {
+        "n": 4242,
+        "games": 107,
+        "model": {
+          "n": 4177,
+          "wins": 2206,
+          "losses": 1971,
+          "rate": 0.5281,
+          "roi": 0.0082
+        },
+        "blindUnder": {
+          "n": 4177,
+          "wins": 2282,
+          "losses": 1895,
+          "rate": 0.5463,
+          "roi": 0.043
+        },
+        "blindOver": {
+          "n": 4177,
+          "wins": 1895,
+          "losses": 2282,
+          "rate": 0.4537,
+          "roi": -0.1339
+        },
+        "modelMinusBlindUnder": {
+          "diff": -0.0182,
+          "lo": -0.05,
+          "hi": 0.0094,
+          "draws": 400,
+          "games": 107,
+          "a": {
+            "n": 4177,
+            "wins": 2206,
+            "losses": 1971,
+            "rate": 0.5281,
+            "roi": 0.0082
+          },
+          "b": {
+            "n": 4177,
+            "wins": 2282,
+            "losses": 1895,
+            "rate": 0.5463,
+            "roi": 0.043
+          }
+        }
+      },
+      "p58": {
+        "n": 3330,
+        "games": 105,
+        "model": {
+          "n": 3280,
+          "wins": 1739,
+          "losses": 1541,
+          "rate": 0.5302,
+          "roi": 0.0122
+        },
+        "blindUnder": {
+          "n": 3280,
+          "wins": 1780,
+          "losses": 1500,
+          "rate": 0.5427,
+          "roi": 0.036
+        },
+        "blindOver": {
+          "n": 3280,
+          "wins": 1500,
+          "losses": 1780,
+          "rate": 0.4573,
+          "roi": -0.1269
+        },
+        "modelMinusBlindUnder": {
+          "diff": -0.0125,
+          "lo": -0.0425,
+          "hi": 0.0188,
+          "draws": 400,
+          "games": 105,
+          "a": {
+            "n": 3280,
+            "wins": 1739,
+            "losses": 1541,
+            "rate": 0.5302,
+            "roi": 0.0122
+          },
+          "b": {
+            "n": 3280,
+            "wins": 1780,
+            "losses": 1500,
+            "rate": 0.5427,
+            "roi": 0.036
+          }
+        }
+      },
+      "p60": {
+        "n": 2785,
+        "games": 105,
+        "model": {
+          "n": 2746,
+          "wins": 1457,
+          "losses": 1289,
+          "rate": 0.5306,
+          "roi": 0.0129
+        },
+        "blindUnder": {
+          "n": 2746,
+          "wins": 1480,
+          "losses": 1266,
+          "rate": 0.539,
+          "roi": 0.0289
+        },
+        "blindOver": {
+          "n": 2746,
+          "wins": 1266,
+          "losses": 1480,
+          "rate": 0.461,
+          "roi": -0.1198
+        },
+        "modelMinusBlindUnder": {
+          "diff": -0.0084,
+          "lo": -0.0424,
+          "hi": 0.0266,
+          "draws": 400,
+          "games": 105,
+          "a": {
+            "n": 2746,
+            "wins": 1457,
+            "losses": 1289,
+            "rate": 0.5306,
+            "roi": 0.0129
+          },
+          "b": {
+            "n": 2746,
+            "wins": 1480,
+            "losses": 1266,
+            "rate": 0.539,
+            "roi": 0.0289
+          }
+        }
+      }
+    },
+    "blindUnderAll": {
+      "n": 5930,
+      "wins": 3151,
+      "losses": 2779,
+      "rate": 0.5314,
+      "roi": 0.0144
+    },
+    "blindOverAll": {
+      "n": 5930,
+      "wins": 2779,
+      "losses": 3151,
+      "rate": 0.4686,
+      "roi": -0.1053
+    }
+  },
+  "locked": {
+    "label": "locked",
+    "n": 6022,
+    "games": 107,
+    "perMinute": {
+      "n": 6022,
+      "mae": 4.815,
+      "medianBias": 0.35
+    },
+    "line": {
+      "n": 6022,
+      "mae": 4.511,
+      "medianBias": 0.5
+    },
+    "lyrid": {
+      "n": 6022,
+      "mae": 5.002,
+      "medianBias": 1.4
+    },
+    "shadowMinutes": {
+      "n": 6022,
+      "mae": 4.74,
+      "medianBias": 0.32
+    },
+    "last10": {
+      "n": 6022,
+      "mae": 4.841,
+      "medianBias": -0.25
+    },
+    "perMinuteMinusLineMae": {
+      "diff": 0.304,
+      "lo": 0.198,
+      "hi": 0.412,
+      "draws": 400,
+      "games": 107,
+      "a": {
+        "rate": 4.815,
+        "n": 6022
+      },
+      "b": {
+        "rate": 4.511,
+        "n": 6022
+      }
+    },
+    "byMarket": {
+      "assists": {
+        "n": 428,
+        "games": 88,
+        "perMinute": {
+          "n": 428,
+          "mae": 1.846,
+          "medianBias": 0.255
+        },
+        "line": {
+          "n": 428,
+          "mae": 1.72,
+          "medianBias": 0
+        },
+        "lyrid": {
+          "n": 428,
+          "mae": 1.896,
+          "medianBias": 0.5
+        },
+        "shadowMinutes": {
+          "n": 428,
+          "mae": 1.819,
+          "medianBias": 0.205
+        },
+        "last10": {
+          "n": 428,
+          "mae": 1.827,
+          "medianBias": 0
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.126,
+          "lo": 0.055,
+          "hi": 0.194,
+          "draws": 400,
+          "games": 88,
+          "a": {
+            "rate": 1.846,
+            "n": 428
+          },
+          "b": {
+            "rate": 1.72,
+            "n": 428
+          }
+        }
+      },
+      "points": {
+        "n": 1008,
+        "games": 88,
+        "perMinute": {
+          "n": 1008,
+          "mae": 5.097,
+          "medianBias": 0.365
+        },
+        "line": {
+          "n": 1008,
+          "mae": 4.873,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 1008,
+          "mae": 5.297,
+          "medianBias": 1.5
+        },
+        "shadowMinutes": {
+          "n": 1008,
+          "mae": 5.054,
+          "medianBias": 0.325
+        },
+        "last10": {
+          "n": 1008,
+          "mae": 5.21,
+          "medianBias": -0.5
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.224,
+          "lo": 0.112,
+          "hi": 0.338,
+          "draws": 400,
+          "games": 88,
+          "a": {
+            "rate": 5.097,
+            "n": 1008
+          },
+          "b": {
+            "rate": 4.873,
+            "n": 1008
+          }
+        }
+      },
+      "pra": {
+        "n": 1029,
+        "games": 99,
+        "perMinute": {
+          "n": 1029,
+          "mae": 6.85,
+          "medianBias": 0.42
+        },
+        "line": {
+          "n": 1029,
+          "mae": 6.292,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 1029,
+          "mae": 7.069,
+          "medianBias": 2.5
+        },
+        "shadowMinutes": {
+          "n": 1029,
+          "mae": 6.674,
+          "medianBias": 0.51
+        },
+        "last10": {
+          "n": 1029,
+          "mae": 6.812,
+          "medianBias": -0.5
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.558,
+          "lo": 0.341,
+          "hi": 0.767,
+          "draws": 400,
+          "games": 99,
+          "a": {
+            "rate": 6.85,
+            "n": 1029
+          },
+          "b": {
+            "rate": 6.292,
+            "n": 1029
+          }
+        }
+      },
+      "pts_asts": {
+        "n": 932,
+        "games": 101,
+        "perMinute": {
+          "n": 932,
+          "mae": 5.977,
+          "medianBias": -0.125
+        },
+        "line": {
+          "n": 932,
+          "mae": 5.632,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 932,
+          "mae": 6.176,
+          "medianBias": 1.8
+        },
+        "shadowMinutes": {
+          "n": 932,
+          "mae": 5.883,
+          "medianBias": 0.27
+        },
+        "last10": {
+          "n": 932,
+          "mae": 6.041,
+          "medianBias": -0.5
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.345,
+          "lo": 0.188,
+          "hi": 0.509,
+          "draws": 400,
+          "games": 101,
+          "a": {
+            "rate": 5.977,
+            "n": 932
+          },
+          "b": {
+            "rate": 5.632,
+            "n": 932
+          }
+        }
+      },
+      "pts_rebs": {
+        "n": 1035,
+        "games": 100,
+        "perMinute": {
+          "n": 1035,
+          "mae": 6.265,
+          "medianBias": 0.42
+        },
+        "line": {
+          "n": 1035,
+          "mae": 5.851,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 1035,
+          "mae": 6.499,
+          "medianBias": 2.2
+        },
+        "shadowMinutes": {
+          "n": 1035,
+          "mae": 6.163,
+          "medianBias": 0.39
+        },
+        "last10": {
+          "n": 1035,
+          "mae": 6.284,
+          "medianBias": -0.5
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.414,
+          "lo": 0.249,
+          "hi": 0.572,
+          "draws": 400,
+          "games": 100,
+          "a": {
+            "rate": 6.265,
+            "n": 1035
+          },
+          "b": {
+            "rate": 5.851,
+            "n": 1035
+          }
+        }
+      },
+      "rebounds": {
+        "n": 762,
+        "games": 91,
+        "perMinute": {
+          "n": 762,
+          "mae": 2.062,
+          "medianBias": 0.5
+        },
+        "line": {
+          "n": 762,
+          "mae": 1.958,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 762,
+          "mae": 2.218,
+          "medianBias": 0.9
+        },
+        "shadowMinutes": {
+          "n": 762,
+          "mae": 2.047,
+          "medianBias": 0.3
+        },
+        "last10": {
+          "n": 762,
+          "mae": 2.046,
+          "medianBias": 0
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.104,
+          "lo": 0.039,
+          "hi": 0.171,
+          "draws": 400,
+          "games": 91,
+          "a": {
+            "rate": 2.062,
+            "n": 762
+          },
+          "b": {
+            "rate": 1.958,
+            "n": 762
+          }
+        }
+      },
+      "rebs_asts": {
+        "n": 828,
+        "games": 90,
+        "perMinute": {
+          "n": 828,
+          "mae": 2.889,
+          "medianBias": 0.365
+        },
+        "line": {
+          "n": 828,
+          "mae": 2.714,
+          "medianBias": 0.5
+        },
+        "lyrid": {
+          "n": 828,
+          "mae": 3.05,
+          "medianBias": 1.2
+        },
+        "shadowMinutes": {
+          "n": 828,
+          "mae": 2.877,
+          "medianBias": 0.275
+        },
+        "last10": {
+          "n": 828,
+          "mae": 2.921,
+          "medianBias": 0
+        },
+        "perMinuteMinusLineMae": {
+          "diff": 0.175,
+          "lo": 0.091,
+          "hi": 0.245,
+          "draws": 400,
+          "games": 90,
+          "a": {
+            "rate": 2.889,
+            "n": 828
+          },
+          "b": {
+            "rate": 2.714,
+            "n": 828
+          }
+        }
+      }
+    },
+    "selection": {
+      "p55": {
+        "n": 4279,
+        "games": 107,
+        "model": {
+          "n": 4216,
+          "wins": 2217,
+          "losses": 1999,
+          "rate": 0.5259,
+          "roi": 0.0039
+        },
+        "blindUnder": {
+          "n": 4216,
+          "wins": 2286,
+          "losses": 1930,
+          "rate": 0.5422,
+          "roi": 0.0351
+        },
+        "blindOver": {
+          "n": 4216,
+          "wins": 1930,
+          "losses": 2286,
+          "rate": 0.4578,
+          "roi": -0.1261
+        },
+        "modelMinusBlindUnder": {
+          "diff": -0.0163,
+          "lo": -0.0457,
+          "hi": 0.0114,
+          "draws": 400,
+          "games": 107,
+          "a": {
+            "n": 4216,
+            "wins": 2217,
+            "losses": 1999,
+            "rate": 0.5259,
+            "roi": 0.0039
+          },
+          "b": {
+            "n": 4216,
+            "wins": 2286,
+            "losses": 1930,
+            "rate": 0.5422,
+            "roi": 0.0351
+          }
+        }
+      },
+      "p58": {
+        "n": 3408,
+        "games": 105,
+        "model": {
+          "n": 3358,
+          "wins": 1784,
+          "losses": 1574,
+          "rate": 0.5313,
+          "roi": 0.0142
+        },
+        "blindUnder": {
+          "n": 3358,
+          "wins": 1811,
+          "losses": 1547,
+          "rate": 0.5393,
+          "roi": 0.0296
+        },
+        "blindOver": {
+          "n": 3358,
+          "wins": 1547,
+          "losses": 1811,
+          "rate": 0.4607,
+          "roi": -0.1205
+        },
+        "modelMinusBlindUnder": {
+          "diff": -0.008,
+          "lo": -0.0377,
+          "hi": 0.0211,
+          "draws": 400,
+          "games": 105,
+          "a": {
+            "n": 3358,
+            "wins": 1784,
+            "losses": 1574,
+            "rate": 0.5313,
+            "roi": 0.0142
+          },
+          "b": {
+            "n": 3358,
+            "wins": 1811,
+            "losses": 1547,
+            "rate": 0.5393,
+            "roi": 0.0296
+          }
+        }
+      },
+      "p60": {
+        "n": 2860,
+        "games": 105,
+        "model": {
+          "n": 2819,
+          "wins": 1492,
+          "losses": 1327,
+          "rate": 0.5293,
+          "roi": 0.0104
+        },
+        "blindUnder": {
+          "n": 2819,
+          "wins": 1512,
+          "losses": 1307,
+          "rate": 0.5364,
+          "roi": 0.024
+        },
+        "blindOver": {
+          "n": 2819,
+          "wins": 1307,
+          "losses": 1512,
+          "rate": 0.4636,
+          "roi": -0.1149
+        },
+        "modelMinusBlindUnder": {
+          "diff": -0.0071,
+          "lo": -0.0405,
+          "hi": 0.0244,
+          "draws": 400,
+          "games": 105,
+          "a": {
+            "n": 2819,
+            "wins": 1492,
+            "losses": 1327,
+            "rate": 0.5293,
+            "roi": 0.0104
+          },
+          "b": {
+            "n": 2819,
+            "wins": 1512,
+            "losses": 1307,
+            "rate": 0.5364,
+            "roi": 0.024
+          }
+        }
+      }
+    },
+    "blindUnderAll": {
+      "n": 5930,
+      "wins": 3162,
+      "losses": 2768,
+      "rate": 0.5332,
+      "roi": 0.018
+    },
+    "blindOverAll": {
+      "n": 5930,
+      "wins": 2768,
+      "losses": 3162,
+      "rate": 0.4668,
+      "roi": -0.1089
+    }
+  },
+  "attribution": {
+    "scored": 6052,
+    "misses": 2966,
+    "takeLeanMisses": 319,
+    "takeLeanDrivers": {
+      "minutes": 58,
+      "opportunity": 75,
+      "conversion": 186,
+      "residual": 0,
+      "predictable": 86,
+      "unavoidable": 186
+    },
+    "allMissDrivers": {
+      "minutes": 735,
+      "opportunity": 879,
+      "conversion": 1319,
+      "residual": 33,
+      "predictable": 1094,
+      "unavoidable": 1352
+    }
+  },
+  "coverage": {
+    "espnGames": 503,
+    "scored": 6052,
+    "oos": 6022,
+    "lockedLinePresent": 1251
+  },
+  "missing": {
+    "historicalSpreadsArePickcenter": true,
+    "confirmedLineupsHistorical": false,
+    "injurySnapshotsFrom": "2026-12-30",
+    "note": "Pregame spreads at prediction time were not stored for most of the window. Confirmed lineups are missing historically. Injury snapshots exist for 2026-12-30 and 2026-12-31; earlier absences use a missed-last-two-games proxy."
+  }
+}
