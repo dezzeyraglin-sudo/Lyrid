@@ -17,6 +17,8 @@ const SITE   = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba';
 const WEB    = 'https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba';
 const COMMON = 'https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba';
 
+import { normalizeNbaTeam } from './teamAbbr.js';
+
 const UA = 'curl/8.5.0';  // ESPN blocks browser-like UAs; curl passes (verified)
 const DEFAULT_TIMEOUT = 12000;
 
@@ -238,9 +240,9 @@ export async function fetchSchedule(dateYYYYMMDD) {
       eventId: ev.id,
       date: ev.date,
       status: comp.status?.type?.name ?? null,
-      home: { id: home.team?.id ?? null, abbr: home.team?.abbreviation ?? null, score: num(home.score) },
-      away: { id: away.team?.id ?? null, abbr: away.team?.abbreviation ?? null, score: num(away.score) },
-      favAbbr, spread, total: num(odds.overUnder),
+      home: { id: home.team?.id ?? null, abbr: normalizeNbaTeam(home.team?.abbreviation) || home.team?.abbreviation || null, score: num(home.score) },
+      away: { id: away.team?.id ?? null, abbr: normalizeNbaTeam(away.team?.abbreviation) || away.team?.abbreviation || null, score: num(away.score) },
+      favAbbr: normalizeNbaTeam(favAbbr) || favAbbr, spread, total: num(odds.overUnder),
     };
   });
 }

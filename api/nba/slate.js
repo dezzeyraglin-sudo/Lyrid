@@ -21,8 +21,9 @@ export default async function handler(req, res) {
 
     const games = schedule.map((g) => ({
       gameId: g.eventId, date: g.date, status: g.status,
-      home: g.home.abbr, away: g.away.abbr,
-      favAbbr: g.favAbbr, spread: g.spread, total: g.total,
+      home: normalizeNbaTeam(g.home.abbr) || g.home.abbr,
+      away: normalizeNbaTeam(g.away.abbr) || g.away.abbr,
+      favAbbr: normalizeNbaTeam(g.favAbbr) || g.favAbbr, spread: g.spread, total: g.total,
       standardProps: (propsByTeam[normalizeNbaTeam(g.home.abbr)] || 0) + (propsByTeam[normalizeNbaTeam(g.away.abbr)] || 0),
     }));
     res.status(200).json({ date, games, totalStandardProps: props.count || 0 });

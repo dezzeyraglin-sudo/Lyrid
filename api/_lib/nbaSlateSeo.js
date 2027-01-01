@@ -5,6 +5,8 @@
 // api/_lib/nba/espnClient.js), fetched with a short timeout and no retries so
 // the page always renders quickly. Never throws: failures return ok:false.
 
+import { normalizeNbaTeam } from './nba/teamAbbr.js';
+
 const SCOREBOARD = 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard';
 const UA = 'curl/8.5.0'; // ESPN blocks browser-like UAs; curl passes (see espnClient.js)
 export const SLATE_TIMEOUT_MS = 3500;
@@ -13,7 +15,7 @@ function team(c) {
   const t = (c && c.team) || {};
   const score = c && c.score != null && c.score !== '' && Number.isFinite(Number(c.score)) ? Number(c.score) : null;
   return {
-    abbr: t.abbreviation || null,
+    abbr: normalizeNbaTeam(t.abbreviation) || t.abbreviation || null,
     name: t.displayName || t.name || t.abbreviation || null,
     score,
   };

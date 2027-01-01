@@ -15,7 +15,7 @@
 
 import { fetchPlayerGameLog, buildShotProfile } from './espnClient.js';
 import { nameKey } from './espnRoster.js';
-import { sameNbaTeam, getByNbaTeam } from './teamAbbr.js';
+import { sameNbaTeam, getByNbaTeam, normalizeNbaTeam } from './teamAbbr.js';
 
 function last(rows, n, key) {
   const v = rows.filter(r => r.min != null).slice(0, n).map(r => r[key]).filter(x => x != null);
@@ -65,7 +65,7 @@ export async function mergePlayer(ppLine, { rosterIndex, bbrefAdv, bbrefTeams, i
 
   // identity + CURRENT team (the fix)
   const id = roster?.id ?? null;
-  const currentTeam = roster?.team ?? null;
+  const currentTeam = normalizeNbaTeam(roster?.team) || roster?.team || null;
 
   // bbref intrinsic rates + historical team — needed BEFORE profiling to detect a role change
   const adv = bbrefAdv?.get?.(key) || null;

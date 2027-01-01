@@ -12,14 +12,15 @@
 // hard (~20 req/min) — so fetch season tables once and read from cache, never
 // per-player. HTML comments are stripped on fetch so comment-wrapped tables parse.
 
+import { normalizeNbaTeam } from './teamAbbr.js';
+
 const BASE = 'https://www.basketball-reference.com';
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36';
 const DEFAULT_TIMEOUT = 15000;
 
 const _cache = new Map(); // key -> parsed payload
 
-// bbref uses a few non-standard team abbreviations; map to the ESPN/standard set.
-const TEAM_ALIAS = { BRK: 'BKN', CHO: 'CHA', PHO: 'PHX' };
+// Team abbreviations go through the shared canonical map (BRK/CHO/PHO and ESPN aliases).
 // League/opponent tables label teams by full name, not abbreviation.
 const NAME_TO_ABBR = {
   'atlanta hawks': 'ATL', 'boston celtics': 'BOS', 'brooklyn nets': 'BKN',
@@ -35,7 +36,7 @@ const NAME_TO_ABBR = {
   'washington wizards': 'WAS',
 };
 const KNOWN_ABBR = new Set(Object.values(NAME_TO_ABBR));
-const stdTeam = (t) => TEAM_ALIAS[t] || t;
+const stdTeam = (t) => normalizeNbaTeam(t) || t;
 // resolve either an abbreviation or a full team name to a standard abbreviation
 function resolveTeam(raw) {
   const s = String(raw || '').replace(/\*$/, '').trim();

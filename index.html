@@ -26377,6 +26377,58 @@ function renderNbaBoard(out) {
   var F = window.__nbaFilters || { pos: 'all', mkt: 'all', view: 'game' };
   var COMBO_MKTS = { pts_rebs: 1, pts_asts: 1, rebs_asts: 1, pra: 1 };
 
+  // Same canonical map as api/_lib/nba/teamAbbr.js (roster/bbref codes).
+  var NBA_TEAM_CANONICAL = {
+    ATL:'ATL',BOS:'BOS',BKN:'BKN',CHA:'CHA',CHI:'CHI',CLE:'CLE',DAL:'DAL',DEN:'DEN',DET:'DET',
+    GSW:'GSW',HOU:'HOU',IND:'IND',LAC:'LAC',LAL:'LAL',MEM:'MEM',MIA:'MIA',MIL:'MIL',MIN:'MIN',
+    NOP:'NOP',NYK:'NYK',OKC:'OKC',ORL:'ORL',PHI:'PHI',PHX:'PHX',POR:'POR',SAC:'SAC',SAS:'SAS',
+    TOR:'TOR',UTA:'UTA',WAS:'WAS',
+    GS:'GSW',NO:'NOP',NY:'NYK',SA:'SAS',UTAH:'UTA',WSH:'WAS',
+    BRK:'BKN',CHO:'CHA',PHO:'PHX'
+  };
+  function normalizeNbaTeam(t) {
+    if (t == null) return null;
+    var s = String(t).trim().toUpperCase();
+    if (!s) return null;
+    return NBA_TEAM_CANONICAL[s] || s;
+  }
+  function nbaGameKey(c, gamesById) {
+    var id = c && (c.gameId || c.game_id);
+    if (id != null && String(id).trim() !== '') return 'id:' + String(id).trim();
+    var sched = (id != null && gamesById) ? gamesById[String(id)] : null;
+    var a = normalizeNbaTeam((c && (c.team || c.away)) || (sched && sched.away));
+    var b = normalizeNbaTeam((c && (c.opponent || c.home)) || (sched && sched.home));
+    var pair = [a, b].filter(Boolean).sort();
+    var date = String((c && c.date) || (sched && sched.date) || (out && out.date) || '').slice(0, 10);
+    return 'pair:' + pair.join('-') + (date ? '|' + date : '');
+  }
+  function nbaMatchupLabel(c, sched) {
+    var home = normalizeNbaTeam((c && c.home) || (sched && sched.home));
+    var away = normalizeNbaTeam((c && c.away) || (sched && sched.away));
+    var team = normalizeNbaTeam(c && c.team);
+    var opp = normalizeNbaTeam(c && c.opponent);
+    var isHome = c && (c.isHome != null ? c.isHome : (c.cardInfo && c.cardInfo.isHome));
+    if ((!home || !away) && team && opp) {
+      if (isHome === true) { home = team; away = opp; }
+      else if (isHome === false) { away = team; home = opp; }
+    }
+    if (home && away) return away + ' @ ' + home;
+    return (team || '?') + ' vs ' + (opp || '?');
+  }
+  function dedupeNbaProps(props) {
+    var seen = {};
+    var order = [];
+    (props || []).forEach(function (p) {
+      if (!p) return;
+      var k = String(p.market || '') + '|' + String(p.side || p.lean || '').toLowerCase();
+      if (!seen[k]) { seen[k] = p; order.push(k); return; }
+      var prevT = Date.parse(seen[k].lineUpdatedAt || seen[k].line_updated_at || '') || 0;
+      var nextT = Date.parse(p.lineUpdatedAt || p.line_updated_at || '') || 0;
+      if (nextT >= prevT) seen[k] = p;
+    });
+    return order.map(function (k) { return seen[k]; });
+  }
+
   function cardsFrom(o) {
     var MKT = { points: 'PTS', rebounds: 'REB', assists: 'AST', pra: 'PRA', pts_rebs: 'P+R', pts_asts: 'P+A', rebs_asts: 'R+A', threes: '3PT' };
 
@@ -26416,9 +26468,13 @@ function renderNbaBoard(out) {
 
     function fromPlayerCards(list) {
       return (list || []).map(function (c) {
-        var props = (c.props || []).map(normalizeProp).filter(Boolean);
+        var props = dedupeNbaProps((c.props || []).map(normalizeProp).filter(Boolean));
         return {
-          playerId: c.playerId, player: c.player, team: c.team, opponent: c.opponent,
+          playerId: c.playerId, player: c.player,
+          team: normalizeNbaTeam(c.team) || c.team, opponent: normalizeNbaTeam(c.opponent) || c.opponent,
+          home: normalizeNbaTeam(c.home) || c.home || null, away: normalizeNbaTeam(c.away) || c.away || null,
+          isHome: c.isHome != null ? c.isHome : (c.cardInfo && c.cardInfo.isHome != null ? c.cardInfo.isHome : null),
+          gameId: c.gameId || c.game_id || null, date: c.date || (out && out.date) || null,
           position: c.position || c.pos || null,
           archetype: c.archetype || null, recentForm: c.recentForm || null,
           matchup: c.matchup || null, oppAdj: c.oppAdj || null,
@@ -26439,7 +26495,11 @@ function renderNbaBoard(out) {
         var key = String(r.playerId || r.player || '');
         if (!key) return;
         if (!byKey[key]) byKey[key] = {
-          playerId: r.playerId, player: r.player, team: r.team, opponent: r.opponent,
+          playerId: r.playerId, player: r.player,
+          team: normalizeNbaTeam(r.team) || r.team, opponent: normalizeNbaTeam(r.opponent) || r.opponent,
+          home: normalizeNbaTeam(r.home) || r.home || null, away: normalizeNbaTeam(r.away) || r.away || null,
+          isHome: r.isHome != null ? r.isHome : null,
+          gameId: r.gameId || r.game_id || null, date: r.date || (out && out.date) || null,
           position: r.position || r.pos || null,
           archetype: r.archetype || null, recentForm: r.recentForm || null,
           matchup: r.matchup || null, oppAdj: r.oppAdj || null, props: [],
@@ -26456,7 +26516,10 @@ function renderNbaBoard(out) {
           if (np) byKey[key].props.push(np);
         }
       });
-      return Object.keys(byKey).map(function (k) { return byKey[k]; }).filter(function (c) { return c.props.length; });
+      return Object.keys(byKey).map(function (k) {
+        byKey[k].props = dedupeNbaProps(byKey[k].props);
+        return byKey[k];
+      }).filter(function (c) { return c.props.length; });
     }
 
     // Try every source; keep the richest non-empty result
@@ -26515,14 +26578,16 @@ function renderNbaBoard(out) {
                      center: 'C', centers: 'C', c: 'C', big: 'C' };
     cards = cards.filter(function (c) {
       var name = String(c.player || '').toLowerCase();
-      var team = String(c.team || '').toLowerCase();
-      var opp = String(c.opponent || '').toLowerCase();
+      var team = String(normalizeNbaTeam(c.team) || c.team || '').toLowerCase();
+      var opp = String(normalizeNbaTeam(c.opponent) || c.opponent || '').toLowerCase();
+      var teamRaw = String(c.team || '').toLowerCase();
+      var oppRaw = String(c.opponent || '').toLowerCase();
       var pos = String(c._pos || '').toLowerCase();
       var posFull = c._pos === 'G' ? 'guard' : c._pos === 'C' ? 'center' : 'forward';
       // Direct matches
       if (name.indexOf(q) >= 0) return true;
-      if (team.indexOf(q) >= 0) return true;
-      if (opp.indexOf(q) >= 0) return true;
+      if (team.indexOf(q) >= 0 || teamRaw.indexOf(q) >= 0) return true;
+      if (opp.indexOf(q) >= 0 || oppRaw.indexOf(q) >= 0) return true;
       if (pos === q || posFull.indexOf(q) >= 0) return true;
       // Position word shortcuts ("guard", "centers", etc.)
       if (posWords[q] && posWords[q] === c._pos) return true;
@@ -27039,24 +27104,30 @@ function renderNbaBoard(out) {
     return;
   }
 
-  // Default: group by game (team vs opponent)
-  // Normalize matchup key so both sides of the same game land together
-  function gameKey(c) {
-    var t = String(c.team || '').toUpperCase();
-    var o = String(c.opponent || '').toUpperCase();
-    return [t, o].sort().join('-vs-');
-  }
-  function gameLabel(c) {
-    return (c.team || '?') + ' vs ' + (c.opponent || '?');
-  }
+  // Default: group by ESPN game_id, else order-independent canonical team pair + date.
+  var gamesById = {};
+  ((out && out.games) || []).forEach(function (g) {
+    if (g && (g.gameId || g.eventId || g.id) != null) gamesById[String(g.gameId || g.eventId || g.id)] = g;
+  });
 
   var games = {};
   cards.forEach(function (c) {
-    var k = gameKey(c);
-    if (!games[k]) games[k] = { key: k, label: gameLabel(c), players: [], topEdge: 0, bets: 0 };
-    games[k].players.push(c);
+    var k = nbaGameKey(c, gamesById);
+    var sched = c.gameId != null ? gamesById[String(c.gameId)] : null;
+    if (!games[k]) games[k] = { key: k, label: nbaMatchupLabel(c, sched), players: [], byPlayer: {}, topEdge: 0, bets: 0 };
+    var pk = String(c.playerId || c.player || '');
+    if (games[k].byPlayer[pk] == null) {
+      games[k].byPlayer[pk] = games[k].players.length;
+      games[k].players.push(c);
+    } else {
+      var existing = games[k].players[games[k].byPlayer[pk]];
+      existing.props = dedupeNbaProps((existing.props || []).concat(c.props || []));
+    }
     games[k].topEdge = Math.max(games[k].topEdge, c.topEdge || 0);
     games[k].bets += c.bets || 0;
+    if ((!games[k].label || games[k].label.indexOf('?') >= 0) && (c.home || c.away || sched)) {
+      games[k].label = nbaMatchupLabel(c, sched);
+    }
   });
 
   var gameList = Object.keys(games).map(function (k) { return games[k]; });
@@ -27068,7 +27139,7 @@ function renderNbaBoard(out) {
     var collapsed = !!window.__nbaCollapsedGames[g.key];
     var bodyHtml = g.players.map(renderPlayerCard).join('');
     return '<div class="nba-game-block" style="margin-bottom:18px">'
-      + '<div class="nba-game-header" onclick="toggleNbaGame(\'' + g.key + '\')">'
+      + '<div class="nba-game-header" onclick="toggleNbaGame(\'' + String(g.key).replace(/'/g, '') + '\')">'
       + '<div><div class="nba-game-title">' + g.label + '</div>'
       + '<div class="nba-game-meta">' + g.players.length + ' player' + (g.players.length === 1 ? '' : 's')
       + (g.bets ? ' · ' + g.bets + ' actionable' : '') + '</div></div>'
