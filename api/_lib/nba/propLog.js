@@ -316,6 +316,7 @@ export function analysisContextOf(p) {
     },
     minutesShadow: p.minutesShadow || p.shadowMinutes || null,
     perMinuteShadow: p.perMinuteShadow || p.shadowPerMinute || null,
+    absenceShadow: p.absenceShadow || p.shadowAbsence || null,
     shadowStatProjection: p.shadowStatProjection ?? (p.shadowMinutes && p.shadowMinutes.projection) ?? null,
     spread: p.spread ?? (p.minutesShadow && p.minutesShadow.inputs ? p.minutesShadow.inputs.spread : null) ?? null,
     spreadCapturedAt: (p.minutesShadow && p.minutesShadow.inputs && p.minutesShadow.inputs.spreadCapturedAt)
@@ -419,6 +420,9 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
     if ((p.perMinuteShadow || p.shadowPerMinute) && !(row.shadow_tags || []).includes('per_minute_shadow')) {
       row.shadow_tags = [...(row.shadow_tags || []), 'per_minute_shadow'];
     }
+    if ((p.absenceShadow || p.shadowAbsence) && !(row.shadow_tags || []).includes('absence_redistribution_shadow')) {
+      row.shadow_tags = [...(row.shadow_tags || []), 'absence_redistribution_shadow'];
+    }
     if (row.variant_reads && typeof row.variant_reads === 'object' && !Array.isArray(row.variant_reads)) {
       const minutes = p.shadowMinutes || (p.variants && p.variants.minutes) || null;
       if (minutes && row.variant_reads.minutes == null) {
@@ -427,6 +431,10 @@ export function toLogRow(p, { withVerdict = true, withVerdictSide = true, withCo
       const perMinute = p.shadowPerMinute || (p.variants && p.variants.perMinute) || null;
       if (perMinute && row.variant_reads.perMinute == null) {
         row.variant_reads = { ...row.variant_reads, perMinute };
+      }
+      const absence = p.shadowAbsence || (p.variants && p.variants.absenceRedistribution) || null;
+      if (absence && row.variant_reads.absenceRedistribution == null) {
+        row.variant_reads = { ...row.variant_reads, absenceRedistribution: absence };
       }
     }
     row.live_variant = p.liveVariant || 'a';
@@ -495,8 +503,10 @@ export function slateLogPicks(rows, date) {
     rolePregame: c.rolePregame || null,
     minutesShadow: c.minutesShadow || null,
     perMinuteShadow: c.perMinuteShadow || null,
+    absenceShadow: c.absenceShadow || null,
     shadowMinutes: c.shadowMinutes || null,
     shadowPerMinute: c.shadowPerMinute || null,
+    shadowAbsence: c.shadowAbsence || null,
     shadowStatProjection: c.shadowStatProjection ?? null,
     spread: c.spread ?? null,
     injurySnapshotId: c.injurySnapshotId || (c.injurySnapshot && c.injurySnapshot.id) || null,
@@ -660,11 +670,16 @@ export function pickHasShadowPerMinute(pick) {
   return !!(pick && (pick.perMinuteShadow || pick.shadowPerMinute || (pick.variants && pick.variants.perMinute)));
 }
 
+export function pickHasShadowAbsence(pick) {
+  return !!(pick && (pick.absenceShadow || pick.shadowAbsence || (pick.variants && pick.variants.absenceRedistribution)));
+}
+
 export function shadowFieldsOf(src) {
   if (!src) return null;
   const ctx = src.analysis_context || src.analysisContext || analysisContextOf(src) || {};
   const minutesShadow = ctx.minutesShadow || src.minutesShadow || src.shadowMinutes || null;
   const perMinuteShadow = ctx.perMinuteShadow || src.perMinuteShadow || src.shadowPerMinute || null;
+  const absenceShadow = ctx.absenceShadow || src.absenceShadow || src.shadowAbsence || null;
   const inputs = minutesShadow && minutesShadow.inputs ? minutesShadow.inputs : {};
   const rolePregame = ctx.role && ctx.role.pregame ? ctx.role.pregame : (src.rolePregame || null);
   const confirmed = rolePregame && rolePregame.confirmed ? rolePregame.confirmed : {};
@@ -672,6 +687,7 @@ export function shadowFieldsOf(src) {
   return {
     minutesShadow,
     perMinuteShadow,
+    absenceShadow,
     shadowStatProjection: ctx.shadowStatProjection ?? src.shadowStatProjection ?? null,
     spread: ctx.spread ?? src.spread ?? inputs.spread ?? null,
     spreadCapturedAt: ctx.spreadCapturedAt || src.spreadCapturedAt || inputs.spreadCapturedAt || null,
@@ -685,17 +701,19 @@ export function shadowFieldsOf(src) {
       || null,
     variantMinutes: variantReads && variantReads.minutes ? variantReads.minutes : (src.shadowMinutes || null),
     variantPerMinute: variantReads && variantReads.perMinute ? variantReads.perMinute : (src.shadowPerMinute || null),
+    variantAbsence: variantReads && variantReads.absenceRedistribution ? variantReads.absenceRedistribution : (src.shadowAbsence || null),
     shadowTags: Array.isArray(src.shadow_tags) ? src.shadow_tags
       : (Array.isArray(src.shadowTags) ? src.shadowTags : null),
   };
 }
 
 export function shadowFieldsDiffer(existing, pick) {
-  if (!pickHasShadowMinutes(pick) && !pickHasShadowPerMinute(pick)) return false;
+  if (!pickHasShadowMinutes(pick) && !pickHasShadowPerMinute(pick) && !pickHasShadowAbsence(pick)) return false;
   const prev = shadowFieldsOf(existing) || {};
   const next = shadowFieldsOf(pick) || {};
   return jsonKey(prev.minutesShadow) !== jsonKey(next.minutesShadow)
     || jsonKey(prev.perMinuteShadow) !== jsonKey(next.perMinuteShadow)
+    || jsonKey(prev.absenceShadow) !== jsonKey(next.absenceShadow)
     || jsonKey(prev.shadowStatProjection) !== jsonKey(next.shadowStatProjection)
     || jsonKey(prev.spread) !== jsonKey(next.spread)
     || jsonKey(prev.spreadCapturedAt) !== jsonKey(next.spreadCapturedAt)
@@ -704,8 +722,10 @@ export function shadowFieldsDiffer(existing, pick) {
     || jsonKey(prev.injurySnapshotAt) !== jsonKey(next.injurySnapshotAt)
     || jsonKey(prev.variantMinutes) !== jsonKey(next.variantMinutes)
     || jsonKey(prev.variantPerMinute) !== jsonKey(next.variantPerMinute)
+    || jsonKey(prev.variantAbsence) !== jsonKey(next.variantAbsence)
     || (!(prev.shadowTags || []).includes('minutes_shadow') && pickHasShadowMinutes(pick))
-    || (!(prev.shadowTags || []).includes('per_minute_shadow') && pickHasShadowPerMinute(pick));
+    || (!(prev.shadowTags || []).includes('per_minute_shadow') && pickHasShadowPerMinute(pick))
+    || (!(prev.shadowTags || []).includes('absence_redistribution_shadow') && pickHasShadowAbsence(pick));
 }
 
 function mergeShadowAnalysisContext(existingCtx, nextCtx) {
@@ -728,6 +748,7 @@ function mergeShadowAnalysisContext(existingCtx, nextCtx) {
     ...prev,
     minutesShadow: next.minutesShadow != null ? next.minutesShadow : prev.minutesShadow,
     perMinuteShadow: next.perMinuteShadow != null ? next.perMinuteShadow : prev.perMinuteShadow,
+    absenceShadow: next.absenceShadow != null ? next.absenceShadow : prev.absenceShadow,
     shadowStatProjection: next.shadowStatProjection != null ? next.shadowStatProjection : prev.shadowStatProjection,
     spread: next.spread != null ? next.spread : prev.spread,
     spreadCapturedAt: next.spreadCapturedAt != null ? next.spreadCapturedAt : prev.spreadCapturedAt,
@@ -753,16 +774,22 @@ export function shadowPatchFromPick(pick, existing, state = {}) {
       || pick.shadowPerMinute
       || (pick.variants && pick.variants.perMinute)
       || null;
-    if (nextMinutes || nextPerMinute) {
+    const nextAbsence = (row.variant_reads && row.variant_reads.absenceRedistribution)
+      || pick.shadowAbsence
+      || (pick.variants && pick.variants.absenceRedistribution)
+      || null;
+    if (nextMinutes || nextPerMinute || nextAbsence) {
       patch.variant_reads = {
         ...prevReads,
         ...(nextMinutes ? { minutes: nextMinutes } : {}),
         ...(nextPerMinute ? { perMinute: nextPerMinute } : {}),
+        ...(nextAbsence ? { absenceRedistribution: nextAbsence } : {}),
       };
     }
     const tags = Array.isArray(existing && existing.shadow_tags) ? [...existing.shadow_tags] : [];
     if (pickHasShadowMinutes(pick) && !tags.includes('minutes_shadow')) tags.push('minutes_shadow');
     if (pickHasShadowPerMinute(pick) && !tags.includes('per_minute_shadow')) tags.push('per_minute_shadow');
+    if (pickHasShadowAbsence(pick) && !tags.includes('absence_redistribution_shadow')) tags.push('absence_redistribution_shadow');
     patch.shadow_tags = tags;
   }
   return patch;

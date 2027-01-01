@@ -54,6 +54,12 @@ import { fitSuspiciousEdgeThresholds, applySuspiciousEdgeCheckToRows } from '../
 import { attachAvoidBoardShadowTagsToRows } from '../_lib/nba/avoidBoardShadow.js';
 import { attachShadowMinutesToSlate, compactMinutesShadow } from '../_lib/nba/shadowMinutesModel.js';
 import { attachShadowPerMinuteToSlate, compactPerMinuteShadow } from '../_lib/nba/shadowPerMinuteModel.js';
+import {
+  attachAbsenceRedistributionToSlate,
+  compactAbsenceRedistribution,
+  collectAbsenceLogs,
+  ABSENCE_SHADOW_TAG,
+} from '../_lib/nba/absenceRedistribution.js';
 
 // America/Chicago calendar date (UTC rolls to tomorrow at 6 PM CT).
 export function todayISO(now = new Date()) { return chicagoDateISO(now); }
@@ -464,6 +470,21 @@ export async function analyzeSlate(io) {
     console.warn('[nba shadow-per-minute] attach failed; live board unchanged:', (e && e.message) || e);
   }
 
+  // Shadow absence redistribution. Live projections and verdicts stay unchanged.
+  try {
+    const absenceLogs = await collectAbsenceLogs({
+      merged, snapshot, rosterIndex, fetchGameLog,
+    });
+    attachAbsenceRedistributionToSlate(merged, {
+      snapshot,
+      rosterIndex,
+      logsById: absenceLogs,
+      capturedAt: snapshot && snapshot.capturedAt ? snapshot.capturedAt : new Date().toISOString(),
+    });
+  } catch (e) {
+    console.warn('[nba absence-redistribution] attach failed; live board unchanged:', (e && e.message) || e);
+  }
+
   // Shadow usage-funnel read, computed after live minutes and before verdicts.
   // Attached only after TAKE / LEAN / AVOID so it cannot change a verdict.
   const funnelById = {};
@@ -520,6 +541,7 @@ export async function analyzeSlate(io) {
       rolePregame: m.rolePregame || null,
       minutesShadow: m.minutesShadow || null,
       perMinuteShadow: m.perMinuteShadow || null,
+      absenceShadow: m.absenceShadow || null,
       spread: m.spread ?? null,
       team: normalizeNbaTeam(m.currentTeam) || m.currentTeam || null,
       home: m.home || null,
@@ -557,6 +579,7 @@ export async function analyzeSlate(io) {
       rolePregame: c.rolePregame || meta.rolePregame || null,
       minutesShadow: c.minutesShadow || meta.minutesShadow || null,
       perMinuteShadow: c.perMinuteShadow || meta.perMinuteShadow || null,
+      absenceShadow: c.absenceShadow || meta.absenceShadow || null,
       spread: c.spread ?? meta.spread ?? null,
     } : canonicalizeNbaMatchup({ ...c });
     return {
@@ -668,18 +691,22 @@ export async function analyzeSlate(io) {
     }).map((r) => {
       const shadow = compactMinutesShadow(r.minutesShadow, { market: r.market });
       const perMinute = compactPerMinuteShadow(r.perMinuteShadow, { market: r.market, line: r.line });
+      const absence = compactAbsenceRedistribution(r.absenceShadow, { market: r.market, line: r.line });
       const tags = [...(r.shadowTags || [])];
       if (shadow && !tags.includes('minutes_shadow')) tags.push('minutes_shadow');
       if (perMinute && !tags.includes('per_minute_shadow')) tags.push('per_minute_shadow');
+      if (absence && !tags.includes(ABSENCE_SHADOW_TAG)) tags.push(ABSENCE_SHADOW_TAG);
       return {
         ...r,
         minutesShadow: r.minutesShadow || null,
         perMinuteShadow: r.perMinuteShadow || null,
+        absenceShadow: r.absenceShadow || null,
         shadowMinutes: shadow,
         shadowPerMinute: perMinute,
+        shadowAbsence: absence,
         shadowStatProjection: shadow && shadow.projection != null ? shadow.projection : null,
         shadowTags: tags,
-        variants: { ...(r.variants || {}), minutes: shadow, perMinute },
+        variants: { ...(r.variants || {}), minutes: shadow, perMinute, absenceRedistribution: absence },
         injurySnapshotId: snapshot.id,
         injurySnapshotAt: snapshot.capturedAt,
       };
@@ -688,26 +715,30 @@ export async function analyzeSlate(io) {
     for (const r of slateOut) variantByKey[`${r.playerId}|${r.market}|${r.side}|${r.line}`] = r;
     candOut = candOutLive.map((c) => {
       const hit = variantByKey[`${c.playerId}|${c.market}|${c.side}|${c.line}`];
-      return hit ? { ...c, variants: hit.variants, liveVariant: LIVE_VARIANT, shadowTags: hit.shadowTags, minutesShadow: hit.minutesShadow || c.minutesShadow || null, perMinuteShadow: hit.perMinuteShadow || c.perMinuteShadow || null, shadowMinutes: hit.shadowMinutes || null, shadowPerMinute: hit.shadowPerMinute || null, shadowStatProjection: hit.shadowStatProjection ?? null, injurySnapshotId: snapshot.id, injurySnapshotAt: snapshot.capturedAt } : c;
+      return hit ? { ...c, variants: hit.variants, liveVariant: LIVE_VARIANT, shadowTags: hit.shadowTags, minutesShadow: hit.minutesShadow || c.minutesShadow || null, perMinuteShadow: hit.perMinuteShadow || c.perMinuteShadow || null, absenceShadow: hit.absenceShadow || c.absenceShadow || null, shadowMinutes: hit.shadowMinutes || null, shadowPerMinute: hit.shadowPerMinute || null, shadowAbsence: hit.shadowAbsence || null, shadowStatProjection: hit.shadowStatProjection ?? null, injurySnapshotId: snapshot.id, injurySnapshotAt: snapshot.capturedAt } : c;
     });
   } catch (e) {
     console.warn('[nba variants] scoring failed; live board unchanged:', (e && e.message) || e);
     slateOut = slateOutLive.map((r) => {
       const shadow = compactMinutesShadow(r.minutesShadow, { market: r.market });
       const perMinute = compactPerMinuteShadow(r.perMinuteShadow, { market: r.market, line: r.line });
+      const absence = compactAbsenceRedistribution(r.absenceShadow, { market: r.market, line: r.line });
       const tags = [...(r.shadowTags || [])];
       if (shadow && !tags.includes('minutes_shadow')) tags.push('minutes_shadow');
       if (perMinute && !tags.includes('per_minute_shadow')) tags.push('per_minute_shadow');
+      if (absence && !tags.includes(ABSENCE_SHADOW_TAG)) tags.push(ABSENCE_SHADOW_TAG);
       return {
         ...r,
         liveVariant: LIVE_VARIANT,
         minutesShadow: r.minutesShadow || null,
         perMinuteShadow: r.perMinuteShadow || null,
+        absenceShadow: r.absenceShadow || null,
         shadowMinutes: shadow,
         shadowPerMinute: perMinute,
+        shadowAbsence: absence,
         shadowStatProjection: shadow && shadow.projection != null ? shadow.projection : null,
         shadowTags: tags,
-        variants: { minutes: shadow, perMinute },
+        variants: { minutes: shadow, perMinute, absenceRedistribution: absence },
         injurySnapshotId: snapshot.id,
         injurySnapshotAt: snapshot.capturedAt,
       };
